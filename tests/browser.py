@@ -41,8 +41,9 @@ def run():
             project=json.loads(pathlib.Path(d.value.path()).read_bytes());assert [n['pitch'] for n in project['tracks'][0]['notes']]==[57,60,64]
             # Select a non-grid-aligned note through the canvas, edit it, and drag back to initial point.
             def point(n,delta=.06):
+                page.locator('#roll').scroll_into_view_if_needed()
                 return page.locator('canvas').evaluate('(c, n) => {const r=c.getBoundingClientRect(),s=document.querySelector("#roll");return {x:r.left+55+n.start*80-s.scrollLeft,y:r.top+(127-n.pitch)*22+11-s.scrollTop}}',{**n,'start':n['start']+delta})
-            n=project['tracks'][0]['notes'][1];a=point(n);page.mouse.click(a['x'],a['y']);expect(page.locator('#pitch')).to_have_value('60')
+            n=project['tracks'][0]['notes'][1];a=point(n);assert page.evaluate('(p) => document.elementFromPoint(p.x,p.y)?.tagName === \"CANVAS\"',a),a;page.mouse.click(a['x'],a['y']);expect(page.locator('#pitch')).to_have_value('60')
             page.mouse.move(a['x'],a['y']);page.mouse.down();page.mouse.move(a['x']+40,a['y']-44);page.mouse.move(a['x'],a['y']);page.mouse.up();expect(page.locator('#pitch')).to_have_value('60');assert abs(float(page.locator('#start').input_value())-n['start'])<1e-8
             page.locator('#pitch').fill('62');page.locator('#apply').click();expect(page.locator('#pitch')).to_have_value('62')
             page.locator('#delete').click();expect(page.locator('#count')).to_have_text('2 editable notes');page.locator('#undo').click();expect(page.locator('#count')).to_have_text('3 editable notes')
