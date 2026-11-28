@@ -19,15 +19,29 @@ def run():
             page.locator('#upload').set_input_files({'name':'tones.wav','mimeType':'audio/wav','buffer':source})
             try: expect(page.locator('#count')).to_have_text('3 editable notes',timeout=30000)
             except AssertionError as exc: raise AssertionError('Audio import status: '+page.locator('#status').inner_text()+'; errors: '+repr(errors)) from exc
+            # New source editor must leave original bytes and editable notes intact.
+            page.locator('.sourceEditor summary').click();page.locator('#sourceInspect').click()
+            expect(page.locator('#sourceWave')).to_be_visible(timeout=15000)
+            page.locator('#sourceWave').scroll_into_view_if_needed();wave_box=page.locator('#sourceWave').bounding_box();assert wave_box
+            page.mouse.move(wave_box['x']+wave_box['width']*.15,wave_box['y']+40);page.mouse.down();page.mouse.move(wave_box['x']+wave_box['width']*.75,wave_box['y']+40,steps=5);page.mouse.up()
+            assert float(page.locator('#clipStart').input_value())>0
+            page.locator('#clipStart').fill('0.2');page.locator('#clipEnd').fill('1');page.locator('#clipStretch').fill('125');page.locator('#clipPitch').fill('3');page.locator('#clipFadeIn').fill('0.02');page.locator('#clipFadeOut').fill('0.02');page.locator('#clipRender').click()
+            expect(page.locator('#sourceEditStatus')).to_contain_text('Edited copy ready (1.000 s)',timeout=30000)
+            expect(page.locator('#editedDownload')).to_be_visible();assert page.locator('#generationSource option[value=edited]').evaluate('(option) => !option.disabled')
+            edited=page.locator('#editedDownload').evaluate('async a => Array.from(new Uint8Array(await (await fetch(a.href)).arrayBuffer()))')
+            with wave.open(io.BytesIO(bytes(edited)),'rb') as w: assert w.getframerate()==44100 and w.getnframes()==44100 and any(w.readframes(w.getnframes()))
+            expect(page.locator('#count')).to_have_text('3 editable notes');page.locator('.sourceEditor summary').click()
             with page.expect_download() as d: page.locator('#saveSession').click()
             session=pathlib.Path(d.value.path()).read_bytes();assert session.endswith(source)
             page.locator('#instrument').select_option('40');page.locator('#play').click();page.wait_for_timeout(100);page.locator('#stop').click()
             with page.expect_download() as d: page.locator('#export').click()
             assert pathlib.Path(d.value.path()).read_bytes()[:4]==b'MThd'
-            page.locator('#wav').click();expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+            page.locator('.exportEffects summary').click();page.locator('#eqLow').fill('3');page.locator('#eqMid').fill('-2');page.locator('#compression').select_option('4');page.locator('#delayMix').fill('15');page.locator('#reverbMix').fill('20')
+            page.locator('#fade').select_option('0.02');page.locator('#wav').click();expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
             expect(page.locator('#renderedAudio')).to_be_visible()
             with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
             with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and w.getframerate()==44100 and any(w.readframes(w.getnframes()))
+            page.locator('#resetEffects').click();expect(page.locator('#eqLow')).to_have_value('0');expect(page.locator('#compression')).to_have_value('1');page.locator('.exportEffects summary').click()
             if os.environ.get('RESONANCE_DEMUCS_PYTHON'):
                 expect(page.locator('#separationStatus')).to_contain_text('Local separation ready',timeout=150000)
                 page.locator('#separateFile').set_input_files({'name':'mix.wav','mimeType':'audio/wav','buffer':source});expect(page.locator('#separationStatus')).to_contain_text('Four stems ready',timeout=330000)
@@ -47,7 +61,7 @@ def run():
             # Wait for the committed storage transaction, not a stale status message.
             page.wait_for_function("async ()=>{const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('resonance-recovery',1);r.onsuccess=()=>resolve(r.result);r.onerror=reject});try{return await new Promise((resolve,reject)=>{const r=db.transaction('drafts').objectStore('drafts').get('latest-notes');r.onsuccess=()=>resolve(r.result?.project?.tracks?.length===5);r.onerror=reject})}finally{db.close()}}",timeout=10000)
             page.reload();expect(page.locator('#recoveryRestore')).to_be_enabled(timeout=10000);expect(page.locator('#count')).to_have_text('0 editable notes')
-            page.locator('#recoveryRestore').click();expect(page.locator('#trackCount')).to_have_text('5 / 8 tracks');expect(page.locator('#count')).to_have_text('3 editable notes');expect(page.locator('#recoveryToggle')).to_be_checked();expect(page.locator('#source')).to_be_hidden()
+            page.locator('#recoveryRestore').click();expect(page.locator('#trackCount')).to_have_text('5 / 8 tracks');expect(page.locator('#count')).to_have_text('3 editable notes');expect(page.locator('#recoveryToggle')).to_be_checked();expect(page.locator('#source')).to_be_hidden();assert page.locator('#generationSource option[value=edited]').evaluate('(option) => option.disabled')
             with page.expect_download() as d: page.locator('#save').click()
             assert json.loads(pathlib.Path(d.value.path()).read_text())==composed
             page.locator('#recoveryForget').click();expect(page.locator('#recoveryStatus')).to_contain_text('deleted');expect(page.locator('#recoveryToggle')).not_to_be_checked()

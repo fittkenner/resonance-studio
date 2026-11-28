@@ -215,14 +215,14 @@ def run():
             again=save_rendered()
             assert pathlib.Path(again.path()).read_bytes()==solo_bytes
             # Stem isolation is explicit, and WAV-only processing leaves the project intact.
-            page.locator('#normalize').check();page.locator('#fade').select_option('0.02');page.locator('#lowCut').check()
+            page.locator('#normalize').check();page.locator('#fade').select_option('0.02');page.locator('#lowCut').check();page.locator('.exportEffects summary').click();page.locator('#eqLow').fill('6');page.locator('#eqHigh').fill('-3');page.locator('#compression').select_option('4');page.locator('#delayMix').fill('15');page.locator('#reverbMix').fill('20')
             page.locator('#stem').click();expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
             stem=save_rendered()
             assert stem.suggested_filename=='resonance-track.wav'
             with wave.open(str(stem.path()),'rb') as w: raw=w.readframes(w.getnframes());assert w.getnchannels()==2
             assert raw[:4]==b'\0'*4 and raw[-4:]==b'\0'*4 and any(raw)
             assert save_project()==mix_project
-            page.locator('#normalize').uncheck();page.locator('#fade').select_option('0');page.locator('#lowCut').uncheck()
+            page.locator('#resetEffects').click();expect(page.locator('#compression')).to_have_value('1');page.locator('.exportEffects summary').click()
             print('PASS: explicit WAV save/retry, isolated track, mastering, project preservation')
             page.locator('#undo').click();expect(page.locator('#solo')).not_to_be_checked();page.locator('#redo').click();expect(page.locator('#solo')).to_be_checked();assert save_project()==mix_project
             page.locator('#shiftRight').click();after=save_project();assert after['tracks'][0]['notes'][0]['start']==mix_project['tracks'][0]['notes'][0]['start']+4
@@ -285,7 +285,15 @@ def run():
                 page.locator('#generationTask').select_option('repaint');page.locator('#generationStart').fill('2');page.locator('#generationEnd').fill('4')
                 page.locator('#generateSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generation submitted',timeout=45000)
                 page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready');assert save_project()==before
-                print('PASS: source-conditioned cover and repaint HTTP fixtures, editable project unchanged')
+                # Render a bounded source edit and send that snapshot through the cover adapter.
+                page.locator('#transcriptionEngine').select_option('fast');page.locator('#upload').set_input_files({'name':'source.wav','mimeType':'audio/wav','buffer':audio([261.626,329.628,391.995,523.251],3,0)})
+                expect(page.locator('#status')).to_contain_text('Review pitch and timing',timeout=30000);source_project=save_project()
+                page.locator('.sourceEditor summary').click();page.locator('#sourceInspect').click();expect(page.locator('#sourceWave')).to_be_visible(timeout=15000)
+                page.locator('#clipStart').fill('1');page.locator('#clipEnd').fill('11');page.locator('#clipRender').click();expect(page.locator('#sourceEditStatus')).to_contain_text('Edited copy ready (10.000 s)',timeout=30000)
+                page.locator('.sourceEditor summary').click();page.locator('#generationTask').select_option('cover');page.locator('#generationSource').select_option('edited')
+                page.locator('#generateSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generation submitted',timeout=45000)
+                page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready');assert save_project()==source_project
+                print('PASS: source-conditioned cover and repaint HTTP fixtures, including edited source snapshot; project unchanged')
                 page.reload();expect(page.locator('#generationStatus')).to_contain_text('A generated result is available');page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready')
                 print('PASS: mocked local generation workflow, byte-exact result and reload recovery')
             else:

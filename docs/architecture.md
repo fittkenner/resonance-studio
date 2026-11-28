@@ -1,8 +1,10 @@
-# Resonance Studio architecture (v0.9 alpha.4)
+# Resonance Studio architecture (v0.9 alpha.5)
 
 ## Local-first design
 
 The default Node.js server binds to loopback. The browser owns the editable note project, original recording, history, generated audio previews and export actions. Audio capture and fast monophonic DSP transcription can run in the browser without a model or account. Projects support independent tracks, General MIDI instruments, mixer controls, rule-based accompaniment and bounded MIDI/WAV export. Notes-only JSON, full sessions with the latest original recording, and explicitly enabled local IndexedDB recovery serve different retention needs. Recovery is not an audio backup.
+
+The source editor keeps the original audio immutable and creates a separate in-memory waveform selection and edited WAV snapshot. A worker performs bounded trim/reverse/gain/fades and experimental WSOLA time-stretch/pitch-shift processing. The same snapshot can be used as a local ACE-Step input. WAV mix/stem exports use a separate worker for stereo-linked EQ/dynamics/space and sample-peak protection; effects are offline, not project automation or live effects. The note project and original session format are unchanged.
 
 ## Optional local engines
 
