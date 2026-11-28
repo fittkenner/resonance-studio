@@ -11,3 +11,6 @@
 .saveAudio{display:block;background:#6554a5;color:#fff;text-align:center;border-radius:7px;padding:11px;margin:8px 0;text-decoration:none;font-weight:600}.saveAudio[hidden]{display:none}.saveAudio:focus-visible{outline:2px solid #c5b6ff}
 
 textarea{width:100%;font:inherit;background:#272b38;color:inherit;border:1px solid #464b60;border-radius:7px;padding:9px;resize:vertical}
+
+[hidden]{display:none!important}
+#generationSeed{width:100%}

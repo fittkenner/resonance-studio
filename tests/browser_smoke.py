@@ -16,7 +16,9 @@ def run():
             engine=os.environ.get('RESONANCE_BROWSER','chromium');browser=getattr(p,engine).launch();page=browser.new_page(accept_downloads=True,viewport={'width':1280,'height':900});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(f'http://127.0.0.1:{PORT}/');expect(page.locator('#count')).to_have_text('0 editable notes')
             source=audio([220,261.626,329.628],.4,.2)
-            page.locator('#upload').set_input_files({'name':'tones.wav','mimeType':'audio/wav','buffer':source});expect(page.locator('#count')).to_have_text('3 editable notes',timeout=30000)
+            page.locator('#upload').set_input_files({'name':'tones.wav','mimeType':'audio/wav','buffer':source})
+            try: expect(page.locator('#count')).to_have_text('3 editable notes',timeout=30000)
+            except AssertionError as exc: raise AssertionError('Audio import status: '+page.locator('#status').inner_text()+'; errors: '+repr(errors)) from exc
             with page.expect_download() as d: page.locator('#saveSession').click()
             session=pathlib.Path(d.value.path()).read_bytes();assert session.endswith(source)
             page.locator('#instrument').select_option('40');page.locator('#play').click();page.wait_for_timeout(100);page.locator('#stop').click()

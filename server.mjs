@@ -1,5 +1,5 @@
 import {prepareSeparation,readSeparation,separationEngine} from './backend/separation.mjs';
-import {generationEngine} from './backend/generation.mjs';
+import {generationEngine,MAX_GENERATION_BODY} from './backend/generation.mjs';
 import {startupConfig} from './backend/preview.mjs';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -10,9 +10,9 @@ const routes={'/':['studio/index.html','text/html; charset=utf-8'],'/app.mjs':['
 const headers={'X-Content-Type-Options':'nosniff','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; connect-src 'self' blob:; worker-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'",'Referrer-Policy':'no-referrer','Permissions-Policy':'microphone=(self), camera=(), geolocation=()'};
 const MAX_BODY=1000000;
 function json(res,status,value){if(!res.destroyed&&!res.writableEnded){res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value))}}
-function readJson(req){return new Promise((resolve,reject)=>{let size=0,parts=[],failed=false;const tooLarge=()=>{failed=true;parts=[];reject(Object.assign(Error('Project too large'),{status:413}))};if(Number(req.headers['content-length'])>MAX_BODY){tooLarge();req.resume();return}req.on('data',chunk=>{if(failed)return;size+=chunk.length;if(size>MAX_BODY)tooLarge();else parts.push(chunk)});req.on('end',()=>{if(!failed)try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))}catch{reject(Object.assign(Error('Invalid JSON'),{status:400}))}});req.on('error',reject);req.on('aborted',()=>reject(Error('Request aborted')))})}
+function readJson(req,max=MAX_BODY){return new Promise((resolve,reject)=>{let size=0,parts=[],failed=false;const tooLarge=()=>{failed=true;parts=[];reject(Object.assign(Error('Project too large'),{status:413}))};if(Number(req.headers['content-length'])>max){tooLarge();req.resume();return}req.on('data',chunk=>{if(failed)return;size+=chunk.length;if(size>max)tooLarge();else parts.push(chunk)});req.on('end',()=>{if(!failed)try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))}catch{reject(Object.assign(Error('Invalid JSON'),{status:400}))}});req.on('error',reject);req.on('aborted',()=>reject(Error('Request aborted')))})}
 export function createApp(options={}){
-  const engine=sampledEngine(options),ml=options.pitchProvider??pitchEngine(options),generation=options.preview?{configured:false}:generationEngine(options),separator=options.separationProvider??separationEngine(options);let rendering=false,transcribing=false,separating=false;
+  const engine=sampledEngine(options),ml=options.pitchProvider??pitchEngine(options),generation=options.preview?{configured:false}:generationEngine(options),separator=options.separationProvider??separationEngine(options);let rendering=false,transcribing=false,separating=false,generationSubmitting=false;
   const server=createServer(async(req,res)=>{
     if(options.preview){
       const decision=options.preview(req);
@@ -40,12 +40,13 @@ export function createApp(options={}){
       if(!loopbackRequest(req)){req.resume();return json(res,403,{error:'Music generation is restricted to the local studio'})}
       if(!generation.configured){req.resume();return json(res,503,{error:'Local ACE-Step engine is not configured'})}
       if(req.headers['content-type']?.split(';')[0].trim()!=='application/json'){req.resume();return json(res,415,{error:'Expected application/json'})}
+      const submitting=req.url==='/api/generate';if(submitting&&generationSubmitting){req.resume();return json(res,429,{error:'A generation submission is already running'})}if(submitting)generationSubmitting=true;
       try{
-        const body=await readJson(req);
+        const body=await readJson(req,req.url==='/api/generate'?MAX_GENERATION_BODY:MAX_BODY);
         if(req.url==='/api/generate')return json(res,202,await generation.start(body));
         if(req.url==='/api/generation/status')return json(res,200,await generation.status(body?.id));
         const bytes=await generation.audio(body?.id);if(!res.destroyed){res.writeHead(200,{...headers,'Content-Type':'audio/wav','Content-Length':bytes.length});res.end(bytes)}
-      }catch(e){json(res,e.status||502,{error:e.status?e.message:'Local music engine request failed'})}
+      }catch(e){json(res,e.status||502,{error:e.status?e.message:'Local music engine request failed'})}finally{if(submitting)generationSubmitting=false}
       return;
     }
     if(req.url==='/api/transcription'&&req.method==='GET')return json(res,200,{neural:loopbackRequest(req)&&await ml.available()});

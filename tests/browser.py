@@ -2,6 +2,8 @@ import io, json, math, struct, wave, tempfile, pathlib, subprocess, time, urllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 import base64
+from email.parser import BytesParser
+from email.policy import default as email_policy
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 PORT=18765
 
@@ -25,7 +27,23 @@ def run():
             def reply(self,data,kind='application/json'):
                 self.send_response(200);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
             def do_POST(self):
-                payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                raw=self.rfile.read(int(self.headers['Content-Length']))
+                if self.headers['Content-Type'].startswith('multipart/form-data'):
+                    message=BytesParser(policy=email_policy).parsebytes(('Content-Type: '+self.headers['Content-Type']+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+raw)
+                    payload={}
+                    for part in message.iter_parts():
+                        name=part.get_param('name',header='content-disposition')
+                        if name=='src_audio':
+                            assert part.get_filename()=='source.wav'
+                            with wave.open(io.BytesIO(part.get_payload(decode=True)),'rb') as w:
+                                assert w.getnchannels()==2 and w.getframerate()==44100 and 10 <= w.getnframes()/44100 <= 30
+                            payload[name]=True
+                        else: payload[name]=part.get_payload(decode=True).decode()
+                    assert payload.get('src_audio') and 'src_audio_path' not in payload
+                    if payload['task_type']=='cover': assert payload['audio_cover_strength']=='0.9' and payload['seed']=='42'
+                    elif payload['task_type']=='repaint': assert payload['repainting_start']=='2' and payload['repainting_end']=='4' and payload['chunk_mask_mode']=='explicit'
+                    else: raise AssertionError('unexpected source-conditioned task')
+                else: payload=json.loads(raw)
                 if self.path=='/release_task':
                     assert payload['prompt']=='Protocol fixture' and payload['audio_format']=='wav'
                     data={'task_id':'browser-fixture'}
@@ -259,6 +277,15 @@ def run():
                 with page.expect_download() as generated: page.locator('#generatedDownload').click()
                 assert pathlib.Path(generated.value.path()).read_bytes()==fixture
                 assert save_project()==before
+                # Source-conditioned calls exercise the real multipart protocol but return a synthetic fixture.
+                page.locator('#generationTask').select_option('cover');page.locator('#generationSource').select_option('file')
+                page.locator('#generationFile').set_input_files({'name':'source.wav','mimeType':'audio/wav','buffer':audio([261.626,329.628,391.995,523.251],3,0)})
+                page.locator('#generationSeed').fill('42');page.locator('#generateSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generation submitted',timeout=45000)
+                page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready');assert save_project()==before
+                page.locator('#generationTask').select_option('repaint');page.locator('#generationStart').fill('2');page.locator('#generationEnd').fill('4')
+                page.locator('#generateSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generation submitted',timeout=45000)
+                page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready');assert save_project()==before
+                print('PASS: source-conditioned cover and repaint HTTP fixtures, editable project unchanged')
                 page.reload();expect(page.locator('#generationStatus')).to_contain_text('A generated result is available');page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready')
                 print('PASS: mocked local generation workflow, byte-exact result and reload recovery')
             else:
