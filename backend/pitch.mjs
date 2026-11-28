@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {createPitchWorker} from './pitch-worker.mjs';
 import {fileURLToPath} from 'node:url';
 import {LIMITS,validateNote} from '../studio/music.mjs';
 const script=fileURLToPath(new URL('./transcribe_pitch.py',import.meta.url));
@@ -21,15 +21,10 @@ export function convertEvents(events,bpm,seconds){
   }
   return notes.sort((a,b)=>a.start-b.start||a.pitch-b.pitch);
 }
-function execute(python,mode,input,signal){return new Promise((resolve,reject)=>{
-  const child=execFile(python,[script,mode],{encoding:'utf8',maxBuffer:2*1024*1024,timeout:120000,killSignal:'SIGKILL',windowsHide:true,signal,env:{...process.env,OMP_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',MKL_NUM_THREADS:'2',NUMBA_NUM_THREADS:'2'}},(err,stdout)=>{if(err)return reject(Error('Neural transcription worker failed'));try{resolve(JSON.parse(stdout))}catch{reject(Error('Invalid neural transcription response'))}});
-  child.stdin.on('error',()=>{});child.stdin.end(input);
-})}
 export function pitchEngine({mlPython=process.env.RESONANCE_ML_PYTHON}={}){
-  let probe;
-  const available=()=>mlPython?(probe??=execute(mlPython,'probe').then(x=>x?.ready===true,()=>false)):Promise.resolve(false);
-  async function predict(prepared,signal){return convertEvents(await execute(mlPython,'predict',prepared.wav,signal),prepared.bpm,prepared.seconds)}
-  return {available,predict};
+  const worker=createPitchWorker({python:mlPython,script});
+  async function predict(prepared,signal){return convertEvents(await worker.predict(prepared.wav,signal),prepared.bpm,prepared.seconds)}
+  return {available:worker.available,predict,close:worker.close};
 }
 export function loopbackRequest(req){
   const address=req.socket.remoteAddress;

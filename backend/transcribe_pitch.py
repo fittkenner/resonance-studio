@@ -1,44 +1,59 @@
-"""Optional, bounded local Basic Pitch worker. PCM input is never logged."""
-import contextlib
+"""Bounded local Basic Pitch worker. A warmed model handles sequential requests."""
 import json
 import sys
 import os
 import io
 import wave
+import struct
 
 MAX_BYTES = 44 + 60 * 16000 * 2
 
 
+def events_from_audio(raw, model, predict):
+    if len(raw) > MAX_BYTES or len(raw) <= 44:
+        raise ValueError('Invalid input length')
+    with wave.open(io.BytesIO(raw), 'rb') as stream:
+        if (stream.getnchannels(), stream.getsampwidth(), stream.getframerate()) != (1, 2, 16000) or not 0 < stream.getnframes() <= 960000:
+            raise ValueError('Invalid PCM format')
+    fd = os.memfd_create('resonance-pitch', os.MFD_CLOEXEC)
+    with os.fdopen(fd, 'w+b') as stream:
+        stream.write(raw)
+        stream.flush()
+        stream.seek(0)
+        _, _, events = predict(f'/proc/self/fd/{fd}', model)
+        return [[float(start), float(end), int(pitch), float(amplitude)]
+                for start, end, pitch, amplitude, _ in events]
+
+
 def main():
-    mode = sys.argv[1] if len(sys.argv) == 2 else None
-    if mode not in ('probe', 'predict'):
-        raise ValueError('Invalid operation')
-    # Keep model/library progress messages out of the JSON protocol.
-    with contextlib.redirect_stdout(sys.stderr):
-        if not hasattr(os, 'memfd_create'):
-            raise RuntimeError('Neural worker currently requires Linux')
+    if sys.argv[1:] != ['serve'] or not hasattr(os, 'memfd_create'):
+        raise RuntimeError('Neural worker currently requires Linux')
+    # Keep Python and native runtime diagnostic output away from the protocol.
+    with os.fdopen(os.dup(1), 'w', encoding='utf-8', buffering=1) as protocol:
+        os.dup2(2, 1)
         from basic_pitch import ICASSP_2022_MODEL_PATH
         from basic_pitch.inference import Model, predict
         model = Model(ICASSP_2022_MODEL_PATH)
-        if mode == 'probe':
-            result = {'ready': True}
-        else:
-            raw = sys.stdin.buffer.read(MAX_BYTES + 1)
-            if len(raw) > MAX_BYTES or len(raw) <= 44:
-                raise ValueError('Invalid input length')
-            with wave.open(io.BytesIO(raw), 'rb') as stream:
-                if (stream.getnchannels(), stream.getsampwidth(), stream.getframerate()) != (1, 2, 16000) or not 0 < stream.getnframes() <= 960000:
-                    raise ValueError('Invalid PCM format')
-            # Anonymous RAM file disappears even if the process is killed.
-            fd = os.memfd_create('resonance-pitch', os.MFD_CLOEXEC)
-            with os.fdopen(fd, 'w+b') as stream:
-                stream.write(raw)
-                stream.flush()
-                stream.seek(0)
-                _, _, events = predict(f'/proc/self/fd/{fd}', model)
-                result = [[float(start), float(end), int(pitch), float(amplitude)]
-                          for start, end, pitch, amplitude, _ in events]
-    print(json.dumps(result, allow_nan=False, separators=(',', ':')))
+
+        def send(value):
+            protocol.write(json.dumps(value, allow_nan=False, separators=(',', ':')) + '\n')
+            protocol.flush()
+
+        send({'ready': True})
+        while True:
+            prefix = sys.stdin.buffer.read(4)
+            if not prefix:
+                return
+            if len(prefix) != 4:
+                raise ValueError('Truncated frame')
+            length = struct.unpack('>I', prefix)[0]
+            if not 44 < length <= MAX_BYTES:
+                raise ValueError('Invalid frame length')
+            raw = sys.stdin.buffer.read(length)
+            if len(raw) != length:
+                raise ValueError('Truncated audio')
+            send({'events': events_from_audio(raw, model, predict)})
+            del raw
 
 
 if __name__ == '__main__':

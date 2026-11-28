@@ -34,7 +34,7 @@ function dspReport(reference,samples){const start=performance.now(),notes=transc
 test('labeled synthetic vibrato and noise benchmark retains melody with fast DSP',t=>{const samples=synthesize(melody,{vibrato:65,noise:.012});const m=dspReport(melody,samples);t.diagnostic(JSON.stringify({fixture:'synthetic voice-like vibrato',dsp:m}));assert.equal(m.recall,1);assert.equal(m.precision,1)});
 const python=process.env.RESONANCE_TEST_ML_PYTHON,font=process.env.RESONANCE_TEST_SOUNDFONT;
 test('real Basic Pitch characterization compares vibrato and polyphonic chords to known notes',{skip:!python,timeout:300000},async t=>{
-  const engine=pitchEngine({mlPython:python});assert.equal(await engine.available(),true);
+  const engine=pitchEngine({mlPython:python});t.after(()=>engine.close());assert.equal(await engine.available(),true);
   for(const [label,reference,samples] of [['synthetic vibrato melody',melody,synthesize(melody,{vibrato:65,noise:.012})],['synthetic piano-range chord',chord,synthesize(chord)]]){
     const neural=await neuralReport(engine,reference,samples),dsp=dspReport(reference,samples);t.diagnostic(JSON.stringify({fixture:label,neural,dsp}));assert.ok(neural.predicted>0,'model must return valid notes for audible fixture');
   }
@@ -45,6 +45,6 @@ test('real SoundFont fixtures produce finite, audible 16 kHz benchmark audio',{s
   const engine=sampledEngine({soundfont:font});assert.equal(await engine.available(),true);for(const [name,program,reference] of instruments){const samples=await instrumentFixture(engine,program,reference);let sum=0;for(const x of samples){assert.ok(Number.isFinite(x));sum+=x*x}assert.ok(sum/samples.length>1e-7);const dsp=dspReport(reference,samples);t.diagnostic(JSON.stringify({fixture:name,dsp}));if(name!=='piano chord'){assert.equal(dsp.recall,1,`Missed notes in ${name}`);assert.equal(dsp.precision,1,`Extra notes in ${name}`)}}
 });
 test('actual Basic Pitch on sampled piano, violin, flute, bass and piano chords',{skip:!(python&&font),timeout:600000},async t=>{
-  const sound=sampledEngine({soundfont:font}),neural=pitchEngine({mlPython:python});assert.equal(await sound.available(),true);assert.equal(await neural.available(),true);
+  const sound=sampledEngine({soundfont:font}),neural=pitchEngine({mlPython:python});t.after(()=>neural.close());assert.equal(await sound.available(),true);assert.equal(await neural.available(),true);
   for(const [name,program,reference] of instruments){const samples=await instrumentFixture(sound,program,reference),m=await neuralReport(neural,reference,samples);t.diagnostic(JSON.stringify({fixture:name,neural:m,dsp:dspReport(reference,samples)}));assert.ok(m.predicted>0,'model must produce notes from audible sampled instrument');}
 });

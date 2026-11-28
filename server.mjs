@@ -85,6 +85,7 @@ export function createApp(options={}){
     }
     const route=Object.hasOwn(routes,req.url)?routes[req.url]:null;if(!['GET','HEAD'].includes(req.method)||!route){res.writeHead(404,headers);return res.end('Not found')}try{const body=await readFile(new URL(route[0],import.meta.url));res.writeHead(200,{...headers,'Content-Type':route[1],'Content-Length':body.length});res.end(req.method==='HEAD'?undefined:body)}catch{res.writeHead(500,headers);res.end('Server error')}
   });
+  server.on('close',()=>ml.close?.());
   server.requestTimeout=15000;server.headersTimeout=10000;
   return server;
 }

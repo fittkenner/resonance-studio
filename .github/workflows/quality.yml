@@ -1,8 +1,13 @@
 name: Quality checks
+# Hosted runners may consume a paid quota. Never launch them automatically.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      no_charge_confirmed:
+        description: 'Confirm this run is covered by a free allowance and cannot incur charges'
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -10,6 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
+    if: ${{ inputs.no_charge_confirmed == true }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +44,7 @@ jobs:
           CHROMIUM_PATH: ''
           RESONANCE_SOUNDFONT: /usr/share/sounds/sf2/TimGM6mb.sf2
   neural:
+    if: ${{ inputs.no_charge_confirmed == true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -50,6 +57,7 @@ jobs:
           python-version: '3.10'
       - run: pip install -r backend/requirements-pitch.txt
       - run: python -m py_compile backend/transcribe_pitch.py
+      - run: python test-support/pitch-worker-bridge.py
       - name: Real neural inference tests
         run: RESONANCE_TEST_ML_PYTHON=$(command -v python) node --test tests/pitch.test.mjs
       - run: sudo apt-get update && sudo apt-get install -y libfluidsynth3 timgm6mb-soundfont
@@ -62,6 +70,7 @@ jobs:
         env:
           CHROMIUM_PATH: ''
   compatibility:
+    if: ${{ inputs.no_charge_confirmed == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +85,7 @@ jobs:
       - run: npm run check
       - run: npm test
   browser-compatibility:
+    if: ${{ inputs.no_charge_confirmed == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +106,7 @@ jobs:
         env:
           RESONANCE_BROWSER: ${{ matrix.browser }}
   separation:
+    if: ${{ inputs.no_charge_confirmed == true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
