@@ -52,6 +52,9 @@ jobs:
       - run: python -m py_compile backend/transcribe_pitch.py
       - name: Real neural inference tests
         run: RESONANCE_TEST_ML_PYTHON=$(command -v python) node --test tests/pitch.test.mjs
+      - run: sudo apt-get update && sudo apt-get install -y libfluidsynth3 timgm6mb-soundfont
+      - name: Neural quality benchmark (labeled synthetic and sampled instruments)
+        run: RESONANCE_TEST_ML_PYTHON=$(command -v python) RESONANCE_TEST_SOUNDFONT=/usr/share/sounds/sf2/TimGM6mb.sf2 node --test tests/model-benchmark.test.mjs
       - run: pip install playwright==1.55.0
       - run: python -m playwright install --with-deps chromium
       - name: Neural browser regression

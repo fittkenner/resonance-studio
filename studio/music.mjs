@@ -26,7 +26,8 @@ export function detectPitch(frame, rate) {
   for (const v of x) energy += v*v;
   if (!finite(energy) || Math.sqrt(energy/n) < .008) return null;
   const lo = Math.max(2, Math.floor(rate/1200));
-  const hi = Math.min(Math.ceil(rate/65), Math.floor(n/2));
+  // Extend the useful low register to A1 (55 Hz) while retaining the 45 ms frame.
+  const hi = Math.min(Math.ceil(rate/50), Math.floor(n/2));
   if (hi <= lo) return null;
   const scores = new Float64Array(hi+2);
   // Include neighbors beyond the permitted lag range for peak interpolation.

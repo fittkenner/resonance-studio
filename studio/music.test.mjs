@@ -18,3 +18,5 @@ test('drag preserves relative offset and clamps bounds',()=>{assert.deepEqual(mo
 test('MIDI rejects invalid values',()=>assert.throws(()=>midiFile([note(200)]),/Invalid project/));
 test('overlapping MIDI notes merge, adjacent notes retrigger',()=>{const a=[...midiFile([note(60,0,2),note(60,1,2),note(60,3,1)])];assert.equal(a.filter(x=>x===0x90).length,2);assert.equal(a.filter(x=>x===0x80).length,2)});
 test('WAV header, PCM format, sample clipping and interleaving',()=>{const a=wavFile([Float32Array.of(-2,0,2),Float32Array.of(.5,-.5,0)],44100);const v=new DataView(a.buffer);assert.equal(String.fromCharCode(...a.slice(0,4)),'RIFF');assert.equal(v.getUint32(4,true),48);assert.equal(v.getUint16(22,true),2);assert.equal(v.getUint32(24,true),44100);assert.equal(v.getUint32(40,true),12);assert.deepEqual(Array.from({length:6},(_,i)=>v.getInt16(44+i*2,true)),[-32768,16384,0,-16384,32767,0])});
+
+test('low-register A1 at 55 Hz retains its octave',()=>{const rate=16000;const samples=Float32Array.from({length:720},(_,i)=>.3*Math.sin(2*Math.PI*55*i/rate));assert.equal(detectPitch(samples,rate),33)});

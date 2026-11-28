@@ -90,3 +90,11 @@ For four-way source separation, the initial Linux CPU runtime is Python 3.10 wit
 ### Protected browser-only preview
 
 `RESONANCE_MODE=preview` requires `RESONANCE_PREVIEW_PASSWORD` (a random URL-safe secret of at least 32 characters) and `RESONANCE_PUBLIC_ORIGIN` (the exact public HTTPS origin, no trailing slash). Login is `studio` plus that password. Store the password only in the host's secret settings; terminate TLS at a trusted proxy, restrict network access and apply proxy-side rate limits. Dockerfile and railway.json are prepared, with `/healthz` for liveness; the preview deliberately disables all native processing endpoints and does not store user projects server-side. This is not multi-user production authentication or a deployed service. Local mode refuses non-loopback binds. Docker and Railway deployment have not been run. No actual cloud resources were created.
+
+### Labeled AI transcription benchmarks
+
+The benchmark suite compares the fast single-note DSP detector and the optional real Basic Pitch model using a deterministic vibrato/noise melody, polyphonic synthetic chord, and five labeled TimGM6mb SoundFont fixtures (piano, violin, flute, bass and a piano chord). It reports one-to-one pitch/onset precision, recall, F1, timing errors and elapsed processing time. Use the same hardware and fixture when comparing latency. The single-note engine is not a chord transcriber; use the neural mode for polyphonic input. No human voice recordings are included.
+
+```sh
+RESONANCE_TEST_ML_PYTHON=/path/to/pitch-env/bin/python RESONANCE_TEST_SOUNDFONT=/usr/share/sounds/sf2/TimGM6mb.sf2 node --test tests/model-benchmark.test.mjs
+```
