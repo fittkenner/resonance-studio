@@ -31,9 +31,10 @@ def run():
             expect(page.locator('#instrument option')).to_have_count(128)
             if os.environ.get('RESONANCE_SOUNDFONT'):
                 expect(page.locator('#engineStatus')).to_contain_text('Sampled engine ready',timeout=30000)
+                assert page.locator('#soundEngine option[value=sampled]').evaluate('(option) => option.disabled') is False
             else:
                 expect(page.locator('#engineStatus')).to_contain_text('Sampled engine unavailable',timeout=30000)
-                expect(page.locator('#soundEngine option[value=sampled]')).to_be_disabled()
+                assert page.locator('#soundEngine option[value=sampled]').evaluate('(option) => option.disabled') is True
             print('PASS: initial controls and 128-program instrument catalog')
             recording=audio([220,261.626,329.628])
             page.locator('#upload').set_input_files({'name':'melody.wav','mimeType':'audio/wav','buffer':recording})
