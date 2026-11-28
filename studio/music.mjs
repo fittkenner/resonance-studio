@@ -103,11 +103,15 @@ export function quantize(notes,step=.25) {
 export function moveNote(note,deltaPitch,deltaBeat) {
   return {...note,pitch:Math.max(0,Math.min(127,note.pitch+deltaPitch)),start:Math.max(0,Math.min(LIMITS.maxStart,note.start+deltaBeat))};
 }
+export function resizeNote(note,deltaBeat) {
+  if(!validateNote(note)||!finite(deltaBeat))throw Error('Invalid note resize');
+  return {...note,duration:Math.max(LIMITS.minDuration,Math.min(LIMITS.maxDuration,note.duration+deltaBeat))};
+}
 export function hitNote(notes,pitch,beat) {
   for (let i=notes.length-1;i>=0;i--) if (notes[i].pitch===pitch && beat>=notes[i].start && beat<notes[i].start+notes[i].duration) return i;
   return -1;
 }
-export function midiTrackData(notes,program=0,channel=0,bpm=null) {
+export function midiTrackData(notes,program=0,channel=0,bpm=null,mix=null) {
   validateProject({version:1,bpm:bpm??120,instrument:program,notes});
   if(!Number.isInteger(channel)||channel<0||channel>15)throw Error('Invalid MIDI channel');
   const events=[];
@@ -118,7 +122,7 @@ export function midiTrackData(notes,program=0,channel=0,bpm=null) {
   for (const n of sorted) {const last=merged.at(-1);if(last&&last.pitch===n.pitch&&n.start<last.end){last.end=Math.max(last.end,n.end);last.velocity=Math.max(last.velocity,n.velocity)}else merged.push(n)}
   for (const n of merged) events.push([n.start,0x90|channel,n.pitch,n.velocity],[n.end,0x80|channel,n.pitch,0]);
   events.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-  const track=[];if(bpm!==null){const tempo=Math.round(60000000/bpm);track.push(0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255)}track.push(0,192|channel,program);let last=0;
+  const track=[];if(bpm!==null){const tempo=Math.round(60000000/bpm);track.push(0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255)}track.push(0,192|channel,program);if(mix){if(!finite(mix.volume)||mix.volume<0||mix.volume>1||!finite(mix.pan)||mix.pan< -1||mix.pan>1)throw Error('Invalid MIDI mixer');track.push(0,176|channel,7,Math.round(100*mix.volume),0,176|channel,10,Math.round((mix.pan+1)*63.5))}let last=0;
   function vlq(x){const a=[x&127];while((x>>=7)>0)a.unshift((x&127)|128);return a}
   for(const [t,...data] of events){track.push(...vlq(t-last),...data);last=t}track.push(0,255,47,0);
   return track;
@@ -134,4 +138,11 @@ export function wavFile(channels,rate) {
   str(0,'RIFF');v.setUint32(4,36+size,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,count,true);v.setUint32(24,rate,true);v.setUint32(28,rate*count*2,true);v.setUint16(32,count*2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,size,true);
   for(let i=0;i<frames;i++)for(let c=0;c<count;c++){const x=Math.max(-1,Math.min(1,Number(channels[c][i])||0));v.setInt16(44+2*(i*count+c),Math.round(x*(x<0?32768:32767)),true)}
   return new Uint8Array(buf);
+}
+
+export function peakLimit(channels,ceiling=.95){
+  if(!Array.isArray(channels)||!channels.length||!finite(ceiling)||ceiling<=0||ceiling>1)throw Error('Invalid PCM peak limit');
+  let peak=0;for(const c of channels)for(const x of c){if(!finite(x))throw Error('Invalid PCM sample');peak=Math.max(peak,Math.abs(x))}
+  const gain=peak>ceiling?ceiling/peak:1;
+  return channels.map(c=>Float32Array.from(c,x=>x*gain));
 }

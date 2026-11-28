@@ -52,3 +52,9 @@ RESONANCE_ML_PYTHON="$PWD/.venv-pitch/bin/python" npm start
 ```
 
 Open the studio at `http://127.0.0.1:8765`, wait for the neural engine to be ready, and explicitly select Neural before importing/recording. It sends resampled mono PCM to the local server; the worker uses an anonymous Linux RAM file. Original recording is retained in the browser. The model is optional, and the fast engine remains available when it is unavailable. Do not expose this development server or enable this worker behind a public proxy. Real voice accuracy and model installation across systems require validation. Basic Pitch currently returns editable pitch/start/duration/velocity; expressive pitch bends are not retained by our editor.
+
+### Composition workspace and full sessions (v0.6 alpha)
+
+Version-3 note projects retain per-track volume, pan, mute and solo; v1/v2 projects migrate automatically. The arrangement overview selects tracks and the bar-shift buttons move a track by four beats without silently clipping notes. Chord, harmony, bass and seeded variation tools create independent tracks. Basic WAV export is now stereo with peak limiting; sampled WAV uses MIDI volume/pan controllers and native float rendering. Both exclude muted and zero-volume tracks and honor audible solo tracks. Basic and sampled sound and volume curves differ by engine.
+
+Save full session (`.resonance`) to keep the most recent original recording alongside the arrangement in a bounded binary container with a CRC32 integrity check. CRC32 detects accidental corruption, not tampering; session files are not encrypted. Original audio is also separately downloadable. The undo/redo history is bounded by count and total distinct audio bytes. A session holds only the most recent recording, not a separate recording for every track. A notes-only JSON file clears the previous source on load; undo can restore it.

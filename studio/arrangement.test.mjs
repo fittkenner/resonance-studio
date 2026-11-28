@@ -1,8 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {makeTrack,validateArrangement,transpose,snapToScale,harmony,bassline,audibleTracks,arrangementMidi} from './arrangement.mjs';
 const note=(pitch,start=0,duration=1)=>({pitch,start,duration,velocity:.8});
-const p=()=>({version:2,bpm:120,active:0,tracks:[makeTrack('Melody',0,[note(60),note(62,1)]),makeTrack('Strings',40,[note(64),note(65,1)])]});
-test('legacy project migrates and clones notes',()=>{const old={version:1,bpm:120,instrument:33,notes:[note(45)]};const v=validateArrangement(old);assert.equal(v.version,2);assert.equal(v.tracks[0].instrument,33);v.tracks[0].notes[0].pitch=50;assert.equal(old.notes[0].pitch,45)});
+const p=()=>({version:3,bpm:120,active:0,tracks:[makeTrack('Melody',0,[note(60),note(62,1)]),makeTrack('Strings',40,[note(64),note(65,1)])]});
+test('legacy project migrates and clones notes',()=>{const old={version:1,bpm:120,instrument:33,notes:[note(45)]};const v=validateArrangement(old);assert.equal(v.version,3);assert.equal(v.tracks[0].instrument,33);v.tracks[0].notes[0].pitch=50;assert.equal(old.notes[0].pitch,45)});
 test('arrangement roundtrip and invalid active/track data',()=>{assert.deepEqual(validateArrangement(p()),p());for(const x of [{...p(),active:2},{...p(),tracks:[]},{...p(),tracks:Array.from({length:9},()=>makeTrack())},{...p(),tracks:[{...makeTrack(),muted:'true'}]},{...p(),tracks:[{...makeTrack(),name:' '}]}])assert.throws(()=>validateArrangement(x));});
 test('global note limit',()=>{const x=p();x.tracks[0].notes=Array.from({length:3000},()=>note(60));x.tracks[1].notes=Array.from({length:1001},()=>note(64));assert.throws(()=>validateArrangement(x),/limit/)});
 test('transpose preserves original and refuses clipping',()=>{const n=[note(60,.2,.5)];assert.deepEqual(transpose(n,12),[note(72,.2,.5)]);assert.equal(n[0].pitch,60);assert.throws(()=>transpose([note(120)],12));assert.throws(()=>transpose(n,.5))});

@@ -50,6 +50,17 @@ def run():
             expect(page.locator('#source')).to_be_visible()
             with page.expect_download() as d: page.locator('#sourceSave').click()
             assert pathlib.Path(d.value.path()).read_bytes()==recording
+            # Full session contains source bytes and validated project; corrupt input must not change state.
+            with page.expect_download() as d: page.locator('#saveSession').click()
+            session_bytes=pathlib.Path(d.value.path()).read_bytes();assert session_bytes[:8]==b'RSNSESS1' and session_bytes.endswith(recording)
+            corrupted=session_bytes[:-1]+bytes([session_bytes[-1]^1]);page.locator('#loadSession').set_input_files({'name':'bad.resonance','mimeType':'application/octet-stream','buffer':corrupted})
+            expect(page.locator('#status')).to_have_text('Session checksum mismatch');expect(page.locator('#count')).to_have_text('3 editable notes')
+            page.locator('#clear').click();expect(page.locator('#count')).to_have_text('0 editable notes')
+            page.locator('#loadSession').set_input_files({'name':'idea.resonance','mimeType':'application/octet-stream','buffer':session_bytes});expect(page.locator('#status')).to_have_text('Full session loaded');expect(page.locator('#count')).to_have_text('3 editable notes')
+            with page.expect_download() as d: page.locator('#sourceSave').click()
+            assert pathlib.Path(d.value.path()).read_bytes()==recording
+            page.locator('#undo').click();expect(page.locator('#count')).to_have_text('0 editable notes');page.locator('#redo').click();expect(page.locator('#count')).to_have_text('3 editable notes')
+            print('PASS: full session, exact original bytes, corrupt file rejection and undo/redo')
             print('PASS: actual WAV import, worker transcription, original preservation')
             with page.expect_download() as d: page.locator('#save').click()
             project=json.loads(pathlib.Path(d.value.path()).read_bytes());assert [n['pitch'] for n in project['tracks'][0]['notes']]==[57,60,64]
@@ -59,6 +70,12 @@ def run():
                 return page.locator('canvas').evaluate('(c, n) => {const r=c.getBoundingClientRect(),s=document.querySelector("#roll");return {x:r.left+55+n.start*80-s.scrollLeft,y:r.top+(127-n.pitch)*22+11-s.scrollTop}}',{**n,'start':n['start']+delta})
             n=project['tracks'][0]['notes'][1];a=point(n);assert page.evaluate('(p) => document.elementFromPoint(p.x,p.y)?.tagName === \"CANVAS\"',a),a;page.mouse.click(a['x'],a['y']);expect(page.locator('#pitch')).to_have_value('60')
             page.mouse.move(a['x'],a['y']);page.mouse.down();page.mouse.move(a['x']+40,a['y']-44);page.mouse.move(a['x'],a['y']);page.mouse.up();expect(page.locator('#pitch')).to_have_value('60');assert abs(float(page.locator('#start').input_value())-n['start'])<1e-8
+            # Direct resize from the right edge; default snap is 1/16 (quarter beat).
+            edge=point(n,n['duration']-.04);assert page.evaluate('(p) => document.elementFromPoint(p.x,p.y)?.tagName === "CANVAS"',edge),edge
+            page.mouse.move(edge['x'],edge['y']);page.mouse.down();page.mouse.move(edge['x']+20,edge['y']);page.mouse.up()
+            assert math.isclose(float(page.locator('#duration').input_value()),n['duration']+.25,abs_tol=1e-8)
+            page.locator('#undo').click();a=point(n);page.mouse.click(a['x'],a['y']);expect(page.locator('#pitch')).to_have_value('60')
+            page.locator('#velocity').fill('52');page.locator('#apply').click();expect(page.locator('#velocity')).to_have_value('52')
             page.locator('#pitch').fill('62');page.locator('#apply').click();expect(page.locator('#pitch')).to_have_value('62')
             page.locator('#delete').click();expect(page.locator('#count')).to_have_text('2 editable notes');page.locator('#undo').click();expect(page.locator('#count')).to_have_text('3 editable notes')
             print('PASS: canvas selection, relative drag, edit, delete, undo')
@@ -67,7 +84,7 @@ def run():
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[:4]==b'MThd' and bytes([0xc0,40]) in midi
             with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
             with wave.open(str(d.value.path()),'rb') as w:
-                assert w.getframerate()==44100 and w.getnchannels()==1 and w.getnframes()>10000
+                assert w.getframerate()==44100 and w.getnchannels()==2 and w.getnframes()>10000
                 frames=w.readframes(w.getnframes());assert any(frames)
             print('PASS: preview playback, instrument selection, MIDI and rendered WAV exports')
             if os.environ.get('RESONANCE_SOUNDFONT'):
@@ -114,6 +131,25 @@ def run():
             page.locator('#track').select_option('0');page.locator('#duplicate').click();expect(page.locator('#trackCount')).to_have_text('4 / 8 tracks');page.locator('#down').click();assert save_project()['tracks'][0]['notes']==legacy['notes']
             page.locator('#addTrack').click();expect(page.locator('#count')).to_have_text('0 editable notes');expect(page.locator('#play')).to_be_enabled()
             page.locator('#trackName').fill('Lead idea');page.locator('#trackName').press('Tab');assert save_project()['tracks'][-1]['name']=='Lead idea'
+            # Mixer settings, track overview and undo/redo must round-trip without changing notes.
+            page.locator('#timeline .timeline-lane').nth(0).click();expect(page.locator('#track')).to_have_value('0')
+            page.locator('#volume').fill('50');page.locator('#volume').dispatch_event('change');expect(page.locator('#volumeValue')).to_have_text('50%')
+            page.locator('#pan').fill('-100');page.locator('#pan').dispatch_event('change');expect(page.locator('#panValue')).to_have_text('L 100')
+            page.locator('#solo').check();mix_project=save_project();assert mix_project['tracks'][0]['volume']==.5 and mix_project['tracks'][0]['pan']==-1 and mix_project['tracks'][0]['solo']
+            with page.expect_download() as d: page.locator('#export').click()
+            midi=pathlib.Path(d.value.path()).read_bytes();assert midi[11]==2 and bytes([0xb0,7,50]) in midi and bytes([0xb0,10,0]) in midi
+            with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
+            with wave.open(str(d.value.path()),'rb') as w:
+                raw=w.readframes(w.getnframes());assert w.getnchannels()==2
+            samples=struct.unpack('<'+'h'*(len(raw)//2),raw);left=sum(x*x for x in samples[::2]);right=sum(x*x for x in samples[1::2]);assert left>0 and left>right*5,(left,right)
+            page.locator('#undo').click();expect(page.locator('#solo')).not_to_be_checked();page.locator('#redo').click();expect(page.locator('#solo')).to_be_checked();assert save_project()==mix_project
+            page.locator('#shiftRight').click();after=save_project();assert after['tracks'][0]['notes'][0]['start']==mix_project['tracks'][0]['notes'][0]['start']+4
+            page.locator('#shiftLeft').click();returned=save_project();assert all(math.isclose(a['start'],b['start'],abs_tol=1e-9) and a['pitch']==b['pitch'] and a['duration']==b['duration'] for a,b in zip(returned['tracks'][0]['notes'],mix_project['tracks'][0]['notes']))
+            page.locator('#undo').click();page.locator('#redo').click();assert save_project()==returned
+            page.locator('#load').set_input_files({'name':'legacy.json','mimeType':'application/json','buffer':json.dumps(legacy).encode()});expect(page.locator('#status')).to_have_text('Project loaded')
+            page.locator('#chords').click();expect(page.locator('#trackCount')).to_have_text('2 / 8 tracks');assert len(save_project()['tracks'][1]['notes'])==3
+            page.locator('#timeline .timeline-lane').nth(0).click();page.locator('#variation').click();expect(page.locator('#trackCount')).to_have_text('3 / 8 tracks');v=save_project();assert v['tracks'][0]['notes']==legacy['notes'] and v['tracks'][2]['notes']!=legacy['notes']
+            print('PASS: arrangement overview, mixer pan/volume/solo, stereo PCM, MIDI controllers, shift, redo, chords and variations')
             page.locator('#load').set_input_files({'name':'legacy.json','mimeType':'application/json','buffer':json.dumps(legacy).encode()});expect(page.locator('#status')).to_have_text('Project loaded')
             page.locator('#root').select_option('1');page.locator('#scaleFix').click();assert [n['pitch'] for n in save_project()['tracks'][0]['notes']]==[56,60,63]
             page.locator('#undo').click();assert save_project()['tracks'][0]['notes']==legacy['notes'];page.locator('#mute').check();expect(page.locator('#play')).to_be_disabled();expect(page.locator('#wav')).to_be_disabled();page.locator('#undo').click();expect(page.locator('#play')).to_be_enabled()
