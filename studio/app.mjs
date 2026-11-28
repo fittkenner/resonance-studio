@@ -1,8 +1,23 @@
+import {GM_NAMES,GM_FAMILIES,previewWave} from './instruments.mjs';
 import {LIMITS,validateNote,quantize,wavFile,moveNote,hitNote} from './music.mjs';
 import {MAX_TRACKS,makeTrack,validateArrangement,transpose,snapToScale,harmony,bassline,audibleTracks,arrangementMidi} from './arrangement.mjs';
 const $=id=>document.getElementById(id),roll=$('roll');
 let notes=[],history=[],selected=-1,ctx,voices=[],recorder,drag=null,busy=false,requesting=false,original=null,originalURL=null;
-let playToken=0,tracks=[makeTrack()],active=0;
+let playToken=0,tracks=[makeTrack()],active=0,renderAbort=null,sampledAvailable=false;
+for(let i=0;i<GM_FAMILIES.length;i++){
+  const group=document.createElement('optgroup');group.label=GM_FAMILIES[i];
+  for(let j=0;j<8;j++){const program=i*8+j;group.append(new Option(GM_NAMES[program],String(program)))}
+  $('instrument').append(group);
+}
+$('instrument').value='0';
+const soundEngine=()=>$('soundEngine').value;
+async function checkSampled(){
+  try{const r=await fetch('/api/instruments',{cache:'no-store'});if(!r.ok)throw Error();sampledAvailable=(await r.json()).sampled===true}
+  catch{sampledAvailable=false}
+  $('soundEngine').querySelector('[value="sampled"]').disabled=!sampledAvailable;
+  $('engineStatus').textContent=sampledAvailable?'Sampled engine ready. Choose it for stereo audio. It renders note data on the studio server; no original recording is sent.':'Sampled engine unavailable. Basic previews and MIDI export work; configure a GM SoundFont on the server.';
+}
+$('soundEngine').onchange=()=>{stop();status(soundEngine()==='sampled'?'Sampled instrument engine selected':'Basic synth preview selected')};
 const totalNotes=()=>tracks.reduce((sum,t,i)=>sum+(i===active?notes.length:t.notes.length),0);
 const captureLocked=()=>busy||requesting||recorder?.state==='recording';
 const canvas=document.createElement('canvas'),space=document.createElement('div');
@@ -15,7 +30,7 @@ function project(){syncActive();return {version:2,bpm:tempo(),active,tracks}}
 function checkpoint(){history.push(structuredClone(project()));if(history.length>50)history.shift()}
 function restore(p){const v=validateArrangement(p);tracks=v.tracks;active=v.active;notes=tracks[active].notes;$('bpm').value=v.bpm;$('instrument').value=tracks[active].instrument;selected=-1;render()}
 function selectTrack(i){syncActive();active=i;notes=tracks[i].notes;$('instrument').value=tracks[i].instrument;selected=-1;render();centerNotes()}
-function renderTracks(){syncActive();const sel=$('track');const labels=tracks.map((t,i)=>`${i+1}. ${t.name}${t.muted?' (muted)':''}`);if(sel.options.length!==labels.length||labels.some((x,i)=>sel.options[i]?.text!==x)){sel.replaceChildren(...labels.map((x,i)=>new Option(x,String(i))))}sel.value=String(active);if(document.activeElement!==$('trackName'))$('trackName').value=tracks[active].name;$('mute').checked=tracks[active].muted;const locked=captureLocked();for(const id of ['track','trackName','mute','instrument','root','mode','bpm'])$(id).disabled=!!locked;for(const id of ['addTrack','duplicate','harmony','bass'])$(id).disabled=!!locked||tracks.length>=MAX_TRACKS||(id!=='addTrack'&&!notes.length);$('removeTrack').disabled=!!locked||tracks.length===1;$('trackCount').textContent=tracks.length+' / '+MAX_TRACKS+' tracks';for(const id of ['scaleFix','up','down','quantize','clear'])$(id).disabled=!!locked||!notes.length;}
+function renderTracks(){syncActive();const sel=$('track');const labels=tracks.map((t,i)=>`${i+1}. ${t.name}${t.muted?' (muted)':''}`);if(sel.options.length!==labels.length||labels.some((x,i)=>sel.options[i]?.text!==x)){sel.replaceChildren(...labels.map((x,i)=>new Option(x,String(i))))}sel.value=String(active);if(document.activeElement!==$('trackName'))$('trackName').value=tracks[active].name;$('mute').checked=tracks[active].muted;const locked=captureLocked();for(const id of ['track','trackName','mute','instrument','root','mode','bpm','soundEngine'])$(id).disabled=!!locked;for(const id of ['addTrack','duplicate','harmony','bass'])$(id).disabled=!!locked||tracks.length>=MAX_TRACKS||(id!=='addTrack'&&!notes.length);$('removeTrack').disabled=!!locked||tracks.length===1;$('trackCount').textContent=tracks.length+' / '+MAX_TRACKS+' tracks';for(const id of ['scaleFix','up','down','quantize','clear'])$(id).disabled=!!locked||!notes.length;}
 function draw(){
   const w=roll.clientWidth,h=roll.clientHeight,sx=roll.scrollLeft,sy=roll.scrollTop,dpr=Math.min(2,window.devicePixelRatio||1);
   canvas.style.width=w+'px';canvas.style.height=h+'px';canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));
@@ -58,15 +73,35 @@ $('harmony').onclick=()=>{try{addTrack('Harmony',40,harmony(notes,...key()))}cat
 $('bass').onclick=()=>{try{addTrack('Bassline',33,bassline(notes,...key()))}catch(e){status(e.message)}};
 
 async function audioContext(){ctx??=new AudioContext();await ctx.resume();return ctx}
-function stop(){playToken++;for(const n of voices){try{n.stop()}catch{}}voices=[]}
+function stop(){playToken++;renderAbort?.abort();renderAbort=null;for(const n of voices){try{n.stop()}catch{}}voices=[]}
 function schedule(c,project,base){
   const s=60/project.bpm;
   const master=c.createDynamicsCompressor();master.connect(c.destination);
   const result=[];
-  for(const track of audibleTracks(project))for(const n of track.notes){const program=track.instrument,osc=c.createOscillator(),gain=c.createGain();osc.type=({0:'triangle',40:'sawtooth',33:'triangle',73:'sine',81:'square'})[program];osc.frequency.value=440*2**((n.pitch-69)/12);const a=base+n.start*s,b=a+n.duration*s;gain.gain.setValueAtTime(0,a);gain.gain.linearRampToValueAtTime(.09*n.velocity,a+Math.min(.04,(b-a)/3));gain.gain.setValueAtTime(.07*n.velocity,b);gain.gain.linearRampToValueAtTime(0,b+.05);osc.connect(gain).connect(master);osc.start(a);osc.stop(b+.06);result.push(osc);osc.onended=()=>{osc.disconnect();gain.disconnect();voices=voices.filter(v=>v!==osc);if(--remaining===0)master.disconnect()}}
+  for(const track of audibleTracks(project))for(const n of track.notes){const program=track.instrument,osc=c.createOscillator(),gain=c.createGain();osc.type=previewWave(program);osc.frequency.value=440*2**((n.pitch-69)/12);const a=base+n.start*s,b=a+n.duration*s;gain.gain.setValueAtTime(0,a);gain.gain.linearRampToValueAtTime(.09*n.velocity,a+Math.min(.04,(b-a)/3));gain.gain.setValueAtTime(.07*n.velocity,b);gain.gain.linearRampToValueAtTime(0,b+.05);osc.connect(gain).connect(master);osc.start(a);osc.stop(b+.06);result.push(osc);osc.onended=()=>{osc.disconnect();gain.disconnect();voices=voices.filter(v=>v!==osc);if(--remaining===0)master.disconnect()}}
   let remaining=result.length;if(!remaining)master.disconnect();return result;
 }
-$('stop').onclick=stop;$('play').onclick=async()=>{stop();const token=playToken;try{const p=validateArrangement(project()),c=await audioContext();if(token===playToken)voices=schedule(c,p,c.currentTime+.06)}catch(e){status(e.message)}};
+async function requestSampled(p,signal){
+  if(!sampledAvailable)throw Error('Sampled instruments are not configured');
+  const r=await fetch('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p),signal});
+  if(!r.ok){const data=await r.json().catch(()=>({}));throw Error(data.error||'Sampled rendering failed')}
+  if(!r.headers.get('content-type')?.startsWith('audio/wav'))throw Error('Invalid sampled audio response');
+  return r.arrayBuffer();
+}
+$('stop').onclick=()=>{stop();status('Playback stopped')};
+$('play').onclick=async()=>{
+  stop();const token=playToken,engine=soundEngine();
+  try{
+    const p=validateArrangement(project()),c=await audioContext();if(token!==playToken)return;
+    if(engine==='basic'){voices=schedule(c,p,c.currentTime+.06);return}
+    const controller=new AbortController();renderAbort=controller;status('Rendering sampled instruments...');
+    const bytes=await requestSampled(p,controller.signal);if(token!==playToken)return;
+    const buffer=await c.decodeAudioData(bytes);if(token!==playToken)return;
+    const source=c.createBufferSource();source.buffer=buffer;source.connect(c.destination);voices=[source];renderAbort=null;
+    source.onended=()=>{source.disconnect();voices=voices.filter(v=>v!==source);if(token===playToken)status('Playback complete')};
+    source.start();status('Playing sampled instruments');
+  }catch(e){if(token===playToken){renderAbort=null;status(e.message)}}
+};
 function workerTranscribe(samples,rate,bpm){return new Promise((resolve,reject)=>{const w=new Worker('/transcribe-worker.mjs',{type:'module'});const timeout=setTimeout(()=>{w.terminate();reject(Error('Transcription timed out'))},60000);function done(){clearTimeout(timeout);w.terminate()}w.onmessage=({data})=>{done();data.error?reject(Error(data.error)):resolve(data.notes)};w.onerror=()=>{done();reject(Error('Transcription failed'))};w.postMessage({samples:samples.buffer,rate,bpm},[samples.buffer])})}
 function setOriginal(blob,name){if(originalURL)URL.revokeObjectURL(originalURL);original={blob,name};originalURL=URL.createObjectURL(blob);$('source').src=originalURL;$('source').hidden=false;$('sourceSave').disabled=false}
 function setBusy(value){busy=value;$('upload').disabled=value;$('record').disabled=value;$('load').disabled=value;render()}
@@ -83,7 +118,13 @@ $('record').onclick=async()=>{
 function download(data,type,name){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 $('sourceSave').onclick=()=>{if(original)download(original.blob,original.blob.type,original.name)};
 $('export').onclick=()=>{try{download(arrangementMidi(project()),'audio/midi','resonance.mid')}catch(e){status(e.message)}};
-$('wav').onclick=async()=>{if(busy)return;setBusy(true);try{const p=validateArrangement(project()),seconds=Math.max(...audibleTracks(p).flatMap(t=>t.notes.map(n=>(n.start+n.duration)*60/p.bpm)))+.15;if(seconds>120)throw Error('WAV export is limited to 120 seconds in the alpha');const c=new OfflineAudioContext(1,Math.ceil(seconds*44100),44100);schedule(c,p,0);const a=await c.startRendering();download(wavFile([a.getChannelData(0)],a.sampleRate),'audio/wav','resonance.wav');status('WAV exported')}catch(e){status(e.message)}finally{setBusy(false)}};
+$('wav').onclick=async()=>{
+  if(captureLocked())return;stop();setBusy(true);
+  try{const p=validateArrangement(project());if(soundEngine()==='sampled'){status('Rendering sampled instruments...');download(await requestSampled(p),'audio/wav','resonance.wav')}
+    else{const seconds=Math.max(...audibleTracks(p).flatMap(t=>t.notes.map(n=>(n.start+n.duration)*60/p.bpm)))+.15;if(seconds>120)throw Error('WAV export is limited to 120 seconds in the alpha');const c=new OfflineAudioContext(1,Math.ceil(seconds*44100),44100);schedule(c,p,0);const a=await c.startRendering();download(wavFile([a.getChannelData(0)],a.sampleRate),'audio/wav','resonance.wav')}
+    status('WAV exported');
+  }catch(e){status(e.message)}finally{setBusy(false)}
+};
 $('save').onclick=()=>{try{download(JSON.stringify(validateArrangement(project())),'application/json','resonance.json')}catch(e){status(e.message)}};
 $('load').onchange=async e=>{if(captureLocked()){e.target.value='';return}const file=e.target.files[0];if(!file)return;setBusy(true);stop();try{if(file.size>1000000)throw Error('Project too large');const p=validateArrangement(JSON.parse(await file.text()));checkpoint();restore(p);centerNotes();status('Project loaded')}catch(err){status(err.message)}finally{e.target.value='';setBusy(false)}};
-render();centerNotes();
+render();centerNotes();checkSampled();

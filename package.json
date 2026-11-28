@@ -1,11 +1,11 @@
 {
   "name": "resonance-studio",
-  "version": "0.3.0-alpha.1",
+  "version": "0.4.0-alpha.1",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test studio/*.test.mjs tests/server.test.mjs",
-    "check": "node --check studio/app.mjs && node --check studio/transcribe-worker.mjs && node --check studio/arrangement.mjs && node --check studio/music.mjs && node --check server.mjs",
+    "test": "node --test studio/*.test.mjs tests/*.test.mjs",
+    "check": "node --check studio/app.mjs && node --check studio/transcribe-worker.mjs && node --check studio/arrangement.mjs && node --check studio/music.mjs && node --check server.mjs && node --check studio/instruments.mjs && node --check backend/sampled.mjs",
     "start": "node server.mjs"
   },
   "engines": {

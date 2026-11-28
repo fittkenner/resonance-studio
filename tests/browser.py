@@ -28,7 +28,13 @@ def run():
             page.goto(f'http://127.0.0.1:{PORT}/')
             expect(page.locator('#count')).to_have_text('0 editable notes')
             expect(page.locator('#play')).to_be_disabled()
-            print('PASS: initial controls')
+            expect(page.locator('#instrument option')).to_have_count(128)
+            if os.environ.get('RESONANCE_SOUNDFONT'):
+                expect(page.locator('#engineStatus')).to_contain_text('Sampled engine ready',timeout=30000)
+            else:
+                expect(page.locator('#engineStatus')).to_contain_text('Sampled engine unavailable',timeout=30000)
+                expect(page.locator('#soundEngine option[value=sampled]')).to_be_disabled()
+            print('PASS: initial controls and 128-program instrument catalog')
             recording=audio([220,261.626,329.628])
             page.locator('#upload').set_input_files({'name':'melody.wav','mimeType':'audio/wav','buffer':recording})
             expect(page.locator('#status')).to_contain_text('Detected 3 notes',timeout=15000)
@@ -56,6 +62,19 @@ def run():
                 assert w.getframerate()==44100 and w.getnchannels()==1 and w.getnframes()>10000
                 frames=w.readframes(w.getnframes());assert any(frames)
             print('PASS: preview playback, instrument selection, MIDI and rendered WAV exports')
+            if os.environ.get('RESONANCE_SOUNDFONT'):
+                page.locator('#soundEngine').select_option('sampled')
+                page.locator('#instrument').select_option('42')
+                page.locator('#play').click();expect(page.locator('#status')).to_have_text('Playing sampled instruments',timeout=30000)
+                page.locator('#stop').click();expect(page.locator('#status')).to_have_text('Playback stopped')
+                with page.expect_download(timeout=30000) as d: page.locator('#wav').click()
+                with wave.open(str(d.value.path()),'rb') as w:
+                    assert w.getframerate()==44100 and w.getnchannels()==2 and w.getsampwidth()==2
+                    frames=w.readframes(w.getnframes());assert any(frames)
+                expect(page.locator('#status')).to_have_text('WAV exported')
+                page.locator('#soundEngine').select_option('basic');page.locator('#instrument').select_option('40')
+                print('PASS: real sampled cello preview, stop, stereo WAV and basic mode restoration')
+
             page.locator('#bpm').fill('140');page.locator('#bpm').press('Tab');page.locator('#load').set_input_files({'name':'project.json','mimeType':'application/json','buffer':json.dumps(project).encode()});expect(page.locator('#status')).to_have_text('Project loaded');expect(page.locator('#bpm')).to_have_value('120');page.locator('#undo').click();expect(page.locator('#bpm')).to_have_value('140');expect(page.locator('#instrument')).to_have_value('40')
             page.locator('#load').set_input_files({'name':'bad.json','mimeType':'application/json','buffer':b'{"version":1,"bpm":120,"instrument":0,"notes":[null]}'});expect(page.locator('#status')).to_have_text('Invalid project');expect(page.locator('#count')).to_have_text('3 editable notes')
             print('PASS: project restoration, undo metadata, invalid input rejection')

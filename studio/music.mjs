@@ -1,5 +1,6 @@
+import {GM_PROGRAMS} from './instruments.mjs';
 export const LIMITS = Object.freeze({maxNotes: 4000, maxStart: 256, maxDuration: 64, minDuration: 1/16});
-export const PROGRAMS = Object.freeze([0, 40, 33, 73, 81]);
+export const PROGRAMS = GM_PROGRAMS;
 export const frequencyToMidi = hz => 69 + 12 * Math.log2(hz / 440);
 const finite = Number.isFinite;
 export function validateNote(n) {

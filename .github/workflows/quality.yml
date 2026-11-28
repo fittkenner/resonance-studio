@@ -2,7 +2,7 @@ name: Quality checks
 on:
   pull_request:
   push:
-    branches: [main, 'development/**']
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -13,13 +13,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm run check
-      - run: npm test
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libfluidsynth3 timgm6mb-soundfont
+      - run: npm run check
+      - run: python -m py_compile backend/render_soundfont.py tests/browser.py
+      - run: npm test
+        env:
+          RESONANCE_TEST_SOUNDFONT: /usr/share/sounds/sf2/TimGM6mb.sf2
       - run: pip install playwright==1.55.0
       - run: python -m playwright install --with-deps chromium
-      - run: python tests/browser.py
+      - name: Browser regression (basic preview)
+        run: python tests/browser.py
         env:
           CHROMIUM_PATH: ''
+      - name: Browser regression (sampled instruments)
+        run: python tests/browser.py
+        env:
+          CHROMIUM_PATH: ''
+          RESONANCE_SOUNDFONT: /usr/share/sounds/sf2/TimGM6mb.sf2
