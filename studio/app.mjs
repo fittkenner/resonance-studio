@@ -1,3 +1,5 @@
+import {composeArrangement,suggestKey} from './composer.mjs';
+import {indexedRecovery,recoveryController} from './recovery.mjs';
 import {unpackStems,STEM_NAMES,MAX_STEM_BUNDLE} from './stems.mjs';
 import {masterWav,stemProject} from './mastering.mjs';
 import {importMidi,MAX_MIDI_BYTES} from './midi-import.mjs';
@@ -46,6 +48,28 @@ const status=t=>$('status').textContent=t;
 function syncActive(){tracks[active].notes=notes}
 function project(){syncActive();return {version:3,bpm:tempo(),active,tracks}}
 function snapshot(){return {project:structuredClone(project()),source:original}}
+// Explicitly opted-in local recovery: note project only, never a recording.
+let recoveryReady=false,recoveryExisting=false,recoveryWorking=false;
+const recoveryStatus=text=>$('recoveryStatus').textContent=text;
+let storage;try{storage=globalThis.indexedDB}catch{}
+const recovery=recoveryController(indexedRecovery(storage),{onStatus:event=>{
+  if(event.kind==='saved'){recoveryExisting=true;recoveryStatus('Recovery snapshot saved on this device.');}
+  else if(event.kind==='error')recoveryStatus('Recovery could not save. Save your project manually.');
+  else if(event.kind==='off')recoveryStatus('Automatic recovery is off. Existing snapshot retained.');
+  else if(event.kind==='cleared'){recoveryExisting=false;recoveryStatus('Recovery snapshot deleted.');}
+  recoveryControls();
+}});
+function recoveryControls(){const locked=!!captureLocked()||recoveryWorking;
+  $('recoveryToggle').disabled=!recoveryReady||locked||(!recovery.enabled&&recoveryExisting);
+  $('recoveryToggle').checked=recovery.enabled;
+  $('recoveryRestore').disabled=!recoveryReady||locked||recovery.enabled||!recoveryExisting;
+  $('recoveryForget').disabled=!recoveryReady||locked||(!recoveryExisting&&!recovery.enabled);
+}
+async function checkRecovery(){try{const r=await recovery.read();recoveryReady=true;recoveryExisting=!!r;recoveryStatus(r?'A local recovery snapshot is available. Restore or delete it before enabling new recovery.':'Automatic recovery is off. Enable it to save editable notes locally.');}catch{recoveryReady=false;recoveryStatus('Local recovery is unavailable or invalid. Save manually; clear the site storage in your browser to reset recovery.');}finally{recoveryControls()}}
+$('recoveryToggle').onchange=async()=>{if(!recoveryReady||recoveryWorking||captureLocked())return;const checked=$('recoveryToggle').checked;recoveryWorking=true;recoveryControls();try{if(checked){if(recoveryExisting)throw Error('Restore or delete the previous recovery snapshot first');recovery.enable();recovery.queue(project());await recovery.flush()}else await recovery.disable()}catch(e){recoveryStatus(e.message)}finally{recoveryWorking=false;recoveryControls()}};
+$('recoveryRestore').onclick=async()=>{if(!recoveryReady||recoveryWorking||recovery.enabled||captureLocked())return;recoveryWorking=true;setBusy(true);try{const entry=await recovery.read();if(!entry)throw Error('No recovery snapshot available');stop();checkpoint();restore(entry.project);setOriginal(null,'');centerNotes();recoveryExisting=true;recovery.enable();recovery.queue(project());await recovery.flush();status('Recovery restored and enabled. Original audio was not stored. Undo returns to your previous project.')}catch(e){recoveryStatus(e.message)}finally{recoveryWorking=false;setBusy(false)}};
+$('recoveryForget').onclick=async()=>{if(!recoveryReady||recoveryWorking||captureLocked())return;recoveryWorking=true;recoveryControls();try{await recovery.forget()}catch{recoveryStatus('Could not delete recovery snapshot.')}finally{recoveryWorking=false;recoveryControls()}};
+
 function trimHistory(stack){
   while(stack.length>50)stack.shift();
   const sources=new Set(stack.map(entry=>entry.source?.blob).filter(Boolean));let size=[...sources].reduce((n,b)=>n+b.size,0);
@@ -78,6 +102,8 @@ function render(){
   renderTracks();if(!drag)renderTimeline();$('count').textContent=notes.length+' editable notes';$('undo').disabled=!history.length||!!captureLocked();$('redo').disabled=!redoHistory.length||!!captureLocked();
   for(const k of ['pitch','start','duration']){$(k).disabled=!notes[selected]||!!captureLocked();$(k).value=notes[selected]?.[k]??''}$('pitch').min=isDrum()?35:0;$('pitch').max=isDrum()?81:127;$('velocity').disabled=!notes[selected]||!!captureLocked();$('velocity').value=notes[selected]?Math.max(1,Math.round(notes[selected].velocity*100)):'';
   $('apply').disabled=$('delete').disabled=!notes[selected]||!!captureLocked();const audible=audibleTracks(project()).length>0;$('play').disabled=$('export').disabled=!audible||!!captureLocked();$('wav').disabled=!audible||!!captureLocked();$('stem').disabled=!notes.length||tracks[active].volume===0||!!captureLocked();for(const id of ['normalize','fade','lowCut'])$(id).disabled=!!captureLocked();
+  const composerLocked=!!captureLocked()||isDrum()||!notes.length;for(const id of ['composerStyle','suggestKey','compose'])$(id).disabled=composerLocked;
+  recoveryControls();if(!drag&&recovery.enabled)try{recovery.queue(project())}catch{recoveryStatus('Recovery could not validate this project. Save manually.')}
 }
 function centerNotes(){const p=notes.length?notes[0].pitch:isDrum()?42:72;roll.scrollTop=Math.max(0,(high-p)*row-roll.clientHeight/2);roll.scrollLeft=0;draw()}
 roll.addEventListener('scroll',draw);new ResizeObserver(()=>render()).observe(roll);
@@ -112,6 +138,10 @@ $('addDrums').onclick=()=>{try{const end=Math.max(4,...project().tracks.flatMap(
 $('removeTrack').onclick=()=>{if(captureLocked()||tracks.length<=1)return;stop();checkpoint();tracks.splice(active,1);active=Math.min(active,tracks.length-1);notes=tracks[active].notes;$('instrument').value=tracks[active].instrument;selected=-1;render();centerNotes();status('Track removed. Undo to restore it.')};
 const key=()=>[Number($('root').value),$('mode').value];
 function transform(fn){if(captureLocked()||!notes.length)return;try{const result=fn();stop();checkpoint();notes=result;selected=-1;render();centerNotes();status('Melody updated. Undo to restore it.')}catch(e){status(e.message)}}
+const keyNames=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+$('suggestKey').onclick=()=>{if(captureLocked()||isDrum()||!notes.length)return;try{const key=suggestKey(notes);$('root').value=String(key.root);$('mode').value=key.mode;status('Suggested '+keyNames[key.root]+' '+key.mode+(key.ambiguous?' (ambiguous melody; review key)':'')+'. Original notes unchanged.')}catch(e){status(e.message)}};
+$('compose').onclick=()=>{if(captureLocked()||isDrum()||!notes.length)return;try{const result=composeArrangement(project(),{style:$('composerStyle').value,root:Number($('root').value),mode:$('mode').value});stop();checkpoint();restore(result.project);status(result.added+' editable accompaniment tracks created. '+(result.existingSolo?'Disable Solo to hear the new tracks. ':'')+'Undo restores the previous arrangement.')}catch(e){status(e.message)}};
+
 $('up').onclick=()=>transform(()=>transpose(notes,12));$('down').onclick=()=>transform(()=>transpose(notes,-12));$('scaleFix').onclick=()=>transform(()=>snapToScale(notes,...key()));
 $('harmony').onclick=()=>{try{addTrack('Harmony',40,harmony(notes,...key()))}catch(e){status(e.message)}};
 $('bass').onclick=()=>{try{addTrack('Bassline',33,bassline(notes,...key()))}catch(e){status(e.message)}};
@@ -244,4 +274,4 @@ $('separateFile').onchange=async e=>{const file=e.target.files[0];e.target.value
   catch(err){tell(controller.signal.aborted?'Separation cancelled':err.message)}finally{clearTimeout(timer);separationAbort=null;$('separateFile').disabled=!separationConfigured;$('cancelSeparation').disabled=true}
 };
 
-render();centerNotes();checkSampled();checkNeural();checkGenerationConfig();checkSeparation();
+render();centerNotes();checkSampled();checkNeural();checkGenerationConfig();checkSeparation();checkRecovery();

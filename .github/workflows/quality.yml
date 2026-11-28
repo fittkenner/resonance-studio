@@ -120,6 +120,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libsndfile1
       - run: pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r backend/requirements-separation.txt
+      - name: Prepare free local Demucs weights (explicit test setup)
+        run: python backend/demucs_local.py prepare
       - name: Real Demucs inference and API tests
         run: RESONANCE_TEST_DEMUCS_PYTHON=$(command -v python) node --test tests/separation.test.mjs
       - run: pip install playwright==1.55.0

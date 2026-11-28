@@ -13,10 +13,12 @@ Cloud preview is strictly optional and must only be deployed after confirming an
 Requires Node.js 20 or newer. The basic preview engine has no package dependencies.
 
 ```sh
-npm run check
-npm test
+npm run doctor
+npm run qa
 npm start
 ```
+
+The offline doctor checks the installed Node version, loopback binding, memory/CPU information, configured Python modules, local SoundFont and expected Demucs checkpoint filename. It does not download packages or weights, contact external services, expose tokens, or claim model inference works. Optional engine configuration is not proof of readiness; the runtime must perform its own checks.
 
 Open `http://127.0.0.1:8765`. Microphone capture requires localhost or HTTPS. The original recording stays in the browser and can be downloaded separately. Note projects save JSON; MIDI export retains independent instrument programs.
 
@@ -65,6 +67,14 @@ Version-3 note projects retain per-track volume, pan, mute and solo; v1/v2 proje
 
 Save full session (`.resonance`) to keep the most recent original recording alongside the arrangement in a bounded binary container with a CRC32 integrity check. CRC32 detects accidental corruption, not tampering; session files are not encrypted. Original audio is also separately downloadable. The undo/redo history is bounded by count and total distinct audio bytes. A session holds only the most recent recording, not a separate recording for every track. A notes-only JSON file clears the previous source on load; undo can restore it.
 
+### One-click accompaniment and key suggestions (v0.9 alpha.4)
+
+Select a melodic track containing notes. **Suggest key** proposes a major or natural minor key from duration-weighted pitch classes and simple tonic/cadence cues; ambiguous results are labeled and never change the melody. Choose a key and one of Cinematic, Pop, Ambient, House or Hip-hop, then click **Build accompaniment**. The deterministic local composer adds independent harmony, voice-led chord voicings, chord-root bass and style-dependent percussion. It does not require a model, a paid service or an internet connection. Existing notes, mixer settings and tracks remain unchanged. New tracks must fit the eight-track/4,000-note project limits; invalid or oversized requests fail atomically. An existing drum kit is retained. Solo settings may hide new tracks until disabled. Undo restores the previous arrangement. These are musical rules, not neural composition or unrestricted text-to-music generation.
+
+### Opt-in local recovery
+
+Enable **Automatically save editable notes** in Project / Local recovery. Each browser origin stores one atomic notes-only IndexedDB snapshot, coalescing writes while edits are made. It is off by default and requires explicit restore or deletion before a previous snapshot is replaced. **Restore notes and enable recovery** restores the project and re-enables recovery; Undo can restore the previous in-memory project. **Delete recovery snapshot** stops saving and removes the stored draft. Browser storage is not encrypted, may be evicted or disabled, and is intended for one tab in a private browser profile. A crash before an asynchronous write commits may lose the newest edits. Original audio, generated audio and separated stems are not included in recovery. Save full `.resonance` sessions and audio files separately for reliable portable backups.
+
 ### Standard MIDI import and editable drums (v0.7 alpha)
 
 Import Standard MIDI format 0 or 1 with PPQ timing, a constant tempo of 40-240 BPM, and at most eight editable tracks and 4,000 notes. The importer supports running status, instrument programs, static volume/pan, sustain and standard GM percussion. It preserves track order, quantized MIDI timing, and note velocity; overlapping same-pitch notes may be merged by export. Unsupported expressive automation and non-4/4 meter produce warnings; variable tempo and SMPTE timing are rejected rather than silently changed. MIDI import replaces the current arrangement only after validation; save first or use Undo. It does not retain the source audio or all DAW-specific metadata.
@@ -91,7 +101,7 @@ RESONANCE_TEST_ACE_URL=http://127.0.0.1:8001 RESONANCE_TEST_ACE_EDIT=1 node --te
 Use the matching local API token via `RESONANCE_ACE_TOKEN` if required. These commands really submit model jobs, so use an idle, appropriately provisioned local server. The tests require valid, non-silent WAV output near the requested duration and report processing latency, peak, RMS and clipping; they do not establish musical quality, prompt adherence, source-note fidelity or exact repaint boundaries. Real Basic Pitch and Demucs CI tests report timing/quality diagnostics on labeled synthetic input. Human recordings and reference stems are still needed for perceptual and real-world benchmarks.
 
 
-For four-way source separation, the initial Linux CPU runtime is Python 3.10 with matching torch/torchaudio 2.5.1 CPU wheels and `backend/requirements-separation.txt`. See https://github.com/facebookresearch/demucs/blob/main/README.md. Configure `RESONANCE_DEMUCS_PYTHON` with the executable path in that separate environment. Model weights are required, and the readiness check loads them. The browser resamples selected audio (up to 30 seconds) to stereo PCM16, sends it only to the local server, and previews four returned stems: vocals, drums, bass, other. The worker uses private temporary files and removes them in a finally block; a process or machine crash may leave temporary files. Stems are not exact isolated instruments and are not included automatically in saved note sessions. Convert individual melodic stems to active-track notes explicitly or download them. Previous Linux CI successfully ran the real model and browser workflow. The local development environment could not download model weights. Real-model checks remain available separately from protocol fixtures. Do not expose these local workers publicly.
+For four-way source separation, the initial Linux CPU runtime is Python 3.10 with matching torch/torchaudio 2.5.1 CPU wheels and `backend/requirements-separation.txt`. See https://github.com/facebookresearch/demucs/blob/main/README.md. Configure `RESONANCE_DEMUCS_PYTHON` with the executable path in that separate environment. The pinned official checkpoint is required. Prepare it explicitly with the configured local Python environment: `path/to/python backend/demucs_local.py prepare`. This free download requires internet and storage. The studio itself never calls the prepare command. Its probe checks the exact official checkpoint name and upstream SHA-256 prefix, then loads the single local model through Demucs `--repo`; separation also uses that local repository, not the remote model repository. A missing, ambiguous or corrupt checkpoint disables the engine. Restart the studio after preparing weights. Only use the trusted official checkpoint; the upstream short checksum prefix is an integrity check, not a complete supply-chain security audit. The browser resamples selected audio (up to 30 seconds) to stereo PCM16, sends it only to the local server, and previews four returned stems: vocals, drums, bass, other. The worker uses private temporary files and removes them in a finally block; a process or machine crash may leave temporary files. Stems are not exact isolated instruments and are not included automatically in saved note sessions. Convert individual melodic stems to active-track notes explicitly or download them. Previous Linux CI successfully ran the earlier model path and browser workflow. The new local-only lookup path has cache and protocol tests, but actual inference through it still needs a machine with the official weights. The current environment has no cached checkpoint. No model download was attempted in this cycle. Real-model checks remain available separately from protocol fixtures. Do not expose these local workers publicly.
 
 ### Protected browser-only preview
 
@@ -104,3 +114,16 @@ The benchmark suite compares the fast single-note DSP detector and the optional 
 ```sh
 RESONANCE_TEST_ML_PYTHON=/path/to/pitch-env/bin/python RESONANCE_TEST_SOUNDFONT=/usr/share/sounds/sf2/TimGM6mb.sf2 node --test tests/model-benchmark.test.mjs
 ```
+
+### Local verification commands
+
+```sh
+npm run doctor
+npm run qa
+python3 test-support/demucs-local-test.py
+python3 test-support/pitch-worker-bridge.py
+# If Playwright and a Chromium binary are already installed:
+CHROMIUM_PATH=/path/to/chromium python3 tests/browser_smoke.py
+```
+
+The Python bridge and cache tests use explicit non-model fixtures. Local browser testing may be blocked by administrator policy. Hosted CI remains manual-only and must not be started if it can incur charges. See `docs/quality.md` for the current test counts and release gates.

@@ -1,5 +1,18 @@
-# Product architecture and release gates
+# Resonance Studio architecture (v0.9 alpha.4)
 
-Local-first editable notes are the canonical representation. The alpha implements monophonic DSP pitch estimation, not machine learning. Browser audio stays local. Instrument previews are oscillator approximations, not realistic samples. Future providers: Basic Pitch for ML transcription, licensed SoundFonts for realistic playback, symbolic arrangement engine for harmony and bass, ACE-Step for audio generation. Keep these behind provider interfaces. Preserve source recordings and user edits in future versioned projects. Before cloud release: authentication, storage isolation, abuse limits, license audit, browser compatibility, audio quality benchmarks, accessibility, and deployment smoke tests. No paid resources provisioned by default.
+## Local-first design
 
-Run npm test and npm start (Node 20+). Microphone requires localhost or HTTPS. Alpha supports short clean single-note melodies; polyphonic audio and noisy vocals are not supported reliably. Select a note and press Delete to remove it. Current project saves notes only, not original audio. No cloud storage or AI inference yet.
+The default Node.js server binds to loopback. The browser owns the editable note project, original recording, history, generated audio previews and export actions. Audio capture and fast monophonic DSP transcription can run in the browser without a model or account. Projects support independent tracks, General MIDI instruments, mixer controls, rule-based accompaniment and bounded MIDI/WAV export. Notes-only JSON, full sessions with the latest original recording, and explicitly enabled local IndexedDB recovery serve different retention needs. Recovery is not an audio backup.
+
+## Optional local engines
+
+- Basic Pitch: bounded Linux subprocess, reused across sequential requests with idle shutdown; actual warm inference validation remains pending.
+- FluidSynth: renders validated MIDI using a separately installed General MIDI SoundFont.
+- Demucs: explicit model preparation followed by validated local checkpoint lookup and CPU separation. No automatic download in studio inference.
+- ACE-Step: configured loopback HTTP adapter for text, cover and repaint jobs. Actual generation quality and compatibility with the chosen local runtime remain unverified.
+
+Native endpoints validate bounded inputs and same-origin/loopback requests and limit concurrent operations. Protected cloud preview disables native processing. No paid API, hosted fallback, subscription, automatic provisioning or remote inference is required. Optional third-party model/sample assets are not distributed.
+
+## Release gates
+
+Local automated tests, full browser regression, actual model inference on supported hardware, human voice and reference-stem benchmarks, audio fidelity and performance, physical microphone and OS/browser compatibility, accessibility, security and dependency/model/sample licensing review. Public or multi-user deployment is out of scope until authentication, isolation and rate limits are independently validated; any hosting must be confirmed zero-cost. This is not a production release. See `docs/quality.md` for actual results.

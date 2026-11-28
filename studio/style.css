@@ -14,3 +14,5 @@ textarea{width:100%;font:inherit;background:#272b38;color:inherit;border:1px sol
 
 [hidden]{display:none!important}
 #generationSeed{width:100%}
+
+.recovery{border:1px solid #41465b;border-radius:8px;padding:10px;margin:12px 0;min-width:0}.recovery legend{font-size:12px;color:#c5b6ff}.recovery label{font-size:13px}
