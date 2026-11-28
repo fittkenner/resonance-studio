@@ -1,13 +1,12 @@
 {
   "name": "resonance-studio",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test studio/music.test.mjs",
+    "test": "node --test studio/music.test.mjs tests/server.test.mjs",
+    "check": "node --check studio/app.mjs && node --check studio/transcribe-worker.mjs && node --check server.mjs",
     "start": "node server.mjs"
   },
-  "engines": {
-    "node": ">=20"
-  }
+  "engines": { "node": ">=20" }
 }

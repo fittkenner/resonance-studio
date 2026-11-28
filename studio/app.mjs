@@ -1,24 +1,69 @@
-import {transcribe,quantize,midiFile} from './music.mjs';
-const $=id=>document.getElementById(id);let notes=[],history=[],selected=-1,ctx,voices=[],recorder,stream,drag=null,busy=false;const canvas=document.createElement('canvas');$('roll').append(canvas);const g=canvas.getContext('2d'),row=22,beat=80,left=55;let low=48,high=84;
-const tempo=()=>Math.max(40,Math.min(240,Number($('bpm').value)||120));const status=t=>$('status').textContent=t;
-function checkpoint(){history.push(structuredClone(notes));if(history.length>50)history.shift()}
-function render(){low=Math.min(48,...notes.map(n=>n.pitch));high=Math.max(84,...notes.map(n=>n.pitch));canvas.width=Math.ceil(left+beat*Math.max(16,...notes.map(n=>n.start+n.duration+1)));canvas.height=(high-low+1)*row;g.font='11px system-ui';for(let p=high;p>=low;p--){let y=(high-p)*row;let black=[1,3,6,8,10].includes(p%12);g.fillStyle=black?'#20232c':'#2b303b';g.fillRect(0,y,canvas.width,row-1);g.fillStyle='#c2c8d7';g.fillText(['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][p%12]+(Math.floor(p/12)-1),8,y+15)}for(let x=left;x<canvas.width;x+=beat/4){g.strokeStyle=(x-left)%beat===0?'#51586d':'#353a47';g.beginPath();g.moveTo(x,0);g.lineTo(x,canvas.height);g.stroke()}notes.forEach((n,i)=>{g.fillStyle=i===selected?'#d4c9ff':'#71d5b7';g.fillRect(left+n.start*beat,(high-n.pitch)*row+2,Math.max(2,n.duration*beat-2),row-5)});$('count').textContent=notes.length+' editable notes';if(notes[selected])for(const k of ['pitch','start','duration'])$(k).value=notes[selected][k];}
-function pos(e){const r=canvas.getBoundingClientRect();return {pitch:high-Math.floor((e.clientY-r.top)/row),start:Math.max(0,Math.floor((e.clientX-r.left-left)/(beat/4))/4)}}
-canvas.addEventListener('pointerdown',e=>{if(e.offsetX<left)return;let p=pos(e);let i=notes.findIndex(n=>n.pitch===p.pitch&&p.start>=n.start&&p.start<n.start+n.duration);selected=i;drag={p,i,moved:false};canvas.setPointerCapture(e.pointerId);render()});
-canvas.addEventListener('pointermove',e=>{if(!drag||drag.i<0)return;let p=pos(e);if(p.pitch===drag.p.pitch&&p.start===drag.p.start)return;if(!drag.moved){checkpoint();drag.moved=true}notes[drag.i]={...notes[drag.i],pitch:Math.max(0,Math.min(127,p.pitch)),start:Math.min(256,p.start)};render()});
-canvas.addEventListener('pointerup',()=>{if(!drag)return;if(drag.i<0){checkpoint();notes.push({...drag.p,duration:.5,velocity:.75});selected=notes.length-1}drag=null;render()});
-canvas.addEventListener('pointercancel',()=>{drag=null});
-$('roll').addEventListener('keydown',e=>{if(e.key==='Delete'&&selected>=0){checkpoint();notes.splice(selected,1);selected=-1;render()}});
-$('apply').onclick=()=>{if(!notes[selected])return;const pitch=Number($('pitch').value),start=Number($('start').value),duration=Number($('duration').value);if(!Number.isInteger(pitch)||pitch<0||pitch>127||!Number.isFinite(start)||start<0||start>256||!Number.isFinite(duration)||duration<.0625||duration>64)return status('Invalid note values');checkpoint();notes[selected]={...notes[selected],pitch,start,duration};render()};
-$('undo').onclick=()=>{if(history.length){notes=history.pop();selected=-1;render()}};$('clear').onclick=()=>{checkpoint();notes=[];selected=-1;render()};$('quantize').onclick=()=>{checkpoint();notes=quantize(notes);render()};
+import {LIMITS,validateNote,validateProject,quantize,midiFile,wavFile,moveNote,hitNote} from './music.mjs';
+const $=id=>document.getElementById(id),roll=$('roll');
+let notes=[],history=[],selected=-1,ctx,voices=[],recorder,drag=null,busy=false,requesting=false,original=null,originalURL=null;
+let playToken=0;
+const canvas=document.createElement('canvas'),space=document.createElement('div');
+space.style.position='relative';space.append(canvas);roll.append(space);
+const g=canvas.getContext('2d'),row=22,beat=80,left=55,low=0,high=127;
+const tempo=()=>Math.max(40,Math.min(240,Number($('bpm').value)||120));
+const status=t=>$('status').textContent=t;
+const project=()=>({version:1,bpm:tempo(),instrument:Number($('instrument').value),notes});
+function checkpoint(){history.push(structuredClone(project()));if(history.length>50)history.shift()}
+function restore(p){notes=p.notes;$('bpm').value=p.bpm;$('instrument').value=p.instrument;selected=-1;render()}
+function draw(){
+  const w=roll.clientWidth,h=roll.clientHeight,sx=roll.scrollLeft,sy=roll.scrollTop,dpr=Math.min(2,window.devicePixelRatio||1);
+  canvas.style.width=w+'px';canvas.style.height=h+'px';canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));
+  g.setTransform(dpr,0,0,dpr,0,0);g.font='11px system-ui';
+  for(let p=high;p>=low;p--){const y=(high-p)*row-sy;if(y+row<0||y>h)continue;const black=[1,3,6,8,10].includes(p%12);g.fillStyle=black?'#20232c':'#2b303b';g.fillRect(0,y,w,row-1)}
+  for(let j=Math.max(0,Math.floor((sx-left)/(beat/4)));j*(beat/4)+left-sx<w;j++){const x=left+j*(beat/4)-sx;g.strokeStyle=j%4===0?'#51586d':'#353a47';g.beginPath();g.moveTo(x,0);g.lineTo(x,h);g.stroke()}
+  notes.forEach((n,i)=>{const x=left+n.start*beat-sx,y=(high-n.pitch)*row-sy;g.fillStyle=i===selected?'#d4c9ff':'#71d5b7';g.fillRect(x,y+2,Math.max(2,n.duration*beat-2),row-5)});
+  for(let p=high;p>=low;p--){const y=(high-p)*row-sy;if(y+row<0||y>h)continue;g.fillStyle=[1,3,6,8,10].includes(p%12)?'#171a21':'#393f4c';g.fillRect(0,y,left-1,row-1);g.fillStyle='#e0e5f0';g.fillText(['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][p%12]+(Math.floor(p/12)-1),8,y+15)}
+}
+function render(){
+  space.style.width=Math.max(roll.clientWidth,Math.ceil(left+beat*Math.max(16,...notes.map(n=>n.start+n.duration+1))))+'px';space.style.height=(high-low+1)*row+'px';draw();
+  $('count').textContent=notes.length+' editable notes';$('undo').disabled=!history.length;
+  for(const k of ['pitch','start','duration']){$(k).disabled=!notes[selected];$(k).value=notes[selected]?.[k]??''}
+  $('apply').disabled=$('delete').disabled=!notes[selected];$('play').disabled=$('export').disabled=!notes.length;$('wav').disabled=!notes.length||busy;
+}
+function centerNotes(){const p=notes.length?notes[0].pitch:72;roll.scrollTop=Math.max(0,(high-p)*row-roll.clientHeight/2);roll.scrollLeft=0;draw()}
+roll.addEventListener('scroll',draw);new ResizeObserver(()=>render()).observe(roll);
+function pos(e){const r=canvas.getBoundingClientRect();return {pitch:Math.max(0,Math.min(127,high-Math.floor((e.clientY-r.top+roll.scrollTop)/row))),start:Math.max(0,(e.clientX-r.left-left+roll.scrollLeft)/beat)}}
+canvas.addEventListener('pointerdown',e=>{if(e.button!==0||e.offsetX<left||busy)return;roll.focus({preventScroll:true});const p=pos(e),i=hitNote(notes,p.pitch,p.start);selected=i;drag={pointer:e.pointerId,p,i,original:notes[i],moved:false};canvas.setPointerCapture(e.pointerId);render()});
+canvas.addEventListener('pointermove',e=>{if(!drag||drag.pointer!==e.pointerId||drag.i<0)return;const p=pos(e),dp=p.pitch-drag.p.pitch,db=Math.round((p.start-drag.p.start)*4)/4;if(!drag.moved&&!dp&&!db)return;if(!drag.moved){checkpoint();drag.moved=true}notes[drag.i]=moveNote(drag.original,dp,db);render()});
+canvas.addEventListener('pointerup',e=>{if(!drag||drag.pointer!==e.pointerId)return;if(drag.i<0){if(notes.length<LIMITS.maxNotes){checkpoint();notes.push({pitch:drag.p.pitch,start:Math.min(LIMITS.maxStart,Math.floor(drag.p.start*4)/4),duration:.5,velocity:.75});selected=notes.length-1}else status('Note limit reached')}drag=null;render()});
+canvas.addEventListener('pointercancel',()=>{if(drag?.moved){notes[drag.i]=drag.original;history.pop()}drag=null;render()});
+function remove(){if(busy||!notes[selected])return;checkpoint();notes.splice(selected,1);selected=-1;render()}
+$('delete').onclick=remove;roll.addEventListener('keydown',e=>{if(e.key==='Delete'){e.preventDefault();remove()}});
+$('apply').onclick=()=>{if(busy||!notes[selected])return;const n={...notes[selected],pitch:$('pitch').valueAsNumber,start:$('start').valueAsNumber,duration:$('duration').valueAsNumber};if(!validateNote(n))return status('Invalid note values');checkpoint();notes[selected]=n;render()};
+$('undo').onclick=()=>{if(!busy&&history.length)restore(history.pop())};$('clear').onclick=()=>{if(busy||!notes.length)return;checkpoint();notes=[];selected=-1;render()};$('quantize').onclick=()=>{if(busy||!notes.length)return;checkpoint();notes=quantize(notes);render()};
+$('bpm').onchange=()=>{$('bpm').value=tempo()};
 async function audioContext(){ctx??=new AudioContext();await ctx.resume();return ctx}
-function stop(){for(const n of voices){try{n.stop()}catch{}}voices=[]}
-$('stop').onclick=stop;$('play').onclick=async()=>{await audioContext();stop();const t=ctx.currentTime+.06,s=60/tempo(),program=Number($('instrument').value);for(const n of notes){let osc=ctx.createOscillator(),gain=ctx.createGain();osc.type=({0:'triangle',40:'sawtooth',33:'triangle',73:'sine',81:'square'})[program];osc.frequency.value=440*2**((n.pitch-69)/12);const a=t+n.start*s,b=a+n.duration*s;gain.gain.setValueAtTime(0,a);gain.gain.linearRampToValueAtTime(.09*n.velocity,a+Math.min(.04,(b-a)/3));gain.gain.setValueAtTime(.07*n.velocity,b);gain.gain.linearRampToValueAtTime(0,b+.05);osc.connect(gain).connect(ctx.destination);osc.start(a);osc.stop(b+.06);voices.push(osc);osc.onended=()=>{osc.disconnect();gain.disconnect();voices=voices.filter(v=>v!==osc)}}};
-async function importAudio(blob){if(busy)return;busy=true;try{if(blob.size>50*1024*1024)throw Error('Audio exceeds 50 MB');status('Decoding audio…');const c=await audioContext(),a=await c.decodeAudioData(await blob.arrayBuffer());if(a.duration>60)throw Error('Use recordings up to 60 seconds');const off=new OfflineAudioContext(1,Math.ceil(a.duration*16000),16000),source=off.createBufferSource();source.buffer=a;source.connect(off.destination);source.start();const data=await off.startRendering();status('Detecting melody…');await new Promise(r=>setTimeout(r,20));const result=transcribe(data.getChannelData(0),16000,tempo());if(!result.length)throw Error('No clear pitches detected');checkpoint();notes=result;selected=-1;render();status('Detected '+notes.length+' notes. Review pitch and timing.')}catch(e){status(e.message)}finally{busy=false}}
-$('upload').onchange=e=>{const f=e.target.files[0];if(f)importAudio(f);e.target.value=''};
-$('record').onclick=async()=>{if(recorder?.state==='recording'){recorder.stop();return}if(busy)return;try{stream=await navigator.mediaDevices.getUserMedia({audio:true});recorder=new MediaRecorder(stream);const chunks=[];recorder.ondataavailable=e=>chunks.push(e.data);recorder.onstop=()=>{stream.getTracks().forEach(t=>t.stop());$('record').textContent='Record microphone';importAudio(new Blob(chunks,{type:recorder.mimeType}))};recorder.start();$('record').textContent='Stop recording';status('Recording…');const current=recorder;setTimeout(()=>{if(current.state==='recording')current.stop()},60000)}catch(e){stream?.getTracks().forEach(t=>t.stop());status(e.message)}};
-function download(data,type,name){const url=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-$('export').onclick=()=>download(midiFile(notes,tempo(),Number($('instrument').value)),'audio/midi','resonance.mid');
-$('save').onclick=()=>download(JSON.stringify({version:1,bpm:tempo(),instrument:Number($('instrument').value),notes}),'application/json','resonance.json');
-$('load').onchange=async e=>{try{const file=e.target.files[0];if(!file)return;if(file.size>1000000)throw Error('Project too large');const p=JSON.parse(await file.text());if(p.version!==1||!Array.isArray(p.notes)||p.notes.length>4000||!Number.isFinite(p.bpm)||p.bpm<40||p.bpm>240||![0,40,33,73,81].includes(p.instrument)||!p.notes.every(n=>Number.isInteger(n.pitch)&&n.pitch>=0&&n.pitch<=127&&Number.isFinite(n.start)&&n.start>=0&&n.start<=256&&Number.isFinite(n.duration)&&n.duration>=.0625&&n.duration<=64&&Number.isFinite(n.velocity)&&n.velocity>=0&&n.velocity<=1))throw Error('Invalid project');checkpoint();notes=p.notes;$('bpm').value=p.bpm;$('instrument').value=p.instrument;selected=-1;render();status('Project loaded')}catch(err){status(err.message)}finally{e.target.value=''}};
-render();
+function stop(){playToken++;for(const n of voices){try{n.stop()}catch{}}voices=[]}
+function schedule(c,project,base){
+  const s=60/project.bpm,program=project.instrument;
+  const master=c.createDynamicsCompressor();master.connect(c.destination);
+  const result=[];
+  for(const n of project.notes){const osc=c.createOscillator(),gain=c.createGain();osc.type=({0:'triangle',40:'sawtooth',33:'triangle',73:'sine',81:'square'})[program];osc.frequency.value=440*2**((n.pitch-69)/12);const a=base+n.start*s,b=a+n.duration*s;gain.gain.setValueAtTime(0,a);gain.gain.linearRampToValueAtTime(.09*n.velocity,a+Math.min(.04,(b-a)/3));gain.gain.setValueAtTime(.07*n.velocity,b);gain.gain.linearRampToValueAtTime(0,b+.05);osc.connect(gain).connect(master);osc.start(a);osc.stop(b+.06);result.push(osc);osc.onended=()=>{osc.disconnect();gain.disconnect();voices=voices.filter(v=>v!==osc);if(--remaining===0)master.disconnect()}}
+  let remaining=result.length;if(!remaining)master.disconnect();return result;
+}
+$('stop').onclick=stop;$('play').onclick=async()=>{stop();const token=playToken;try{const p=validateProject(project()),c=await audioContext();if(token===playToken)voices=schedule(c,p,c.currentTime+.06)}catch(e){status(e.message)}};
+function workerTranscribe(samples,rate,bpm){return new Promise((resolve,reject)=>{const w=new Worker('/transcribe-worker.mjs',{type:'module'});const timeout=setTimeout(()=>{w.terminate();reject(Error('Transcription timed out'))},60000);function done(){clearTimeout(timeout);w.terminate()}w.onmessage=({data})=>{done();data.error?reject(Error(data.error)):resolve(data.notes)};w.onerror=()=>{done();reject(Error('Transcription failed'))};w.postMessage({samples:samples.buffer,rate,bpm},[samples.buffer])})}
+function setOriginal(blob,name){if(originalURL)URL.revokeObjectURL(originalURL);original={blob,name};originalURL=URL.createObjectURL(blob);$('source').src=originalURL;$('source').hidden=false;$('sourceSave').disabled=false}
+function setBusy(value){busy=value;$('upload').disabled=value;$('record').disabled=value;$('load').disabled=value;render()}
+async function importAudio(blob,name='recording.webm'){
+  if(busy)return;setBusy(true);stop();const bpm=tempo();
+  try{if(blob.size>50*1024*1024)throw Error('Audio exceeds 50 MB');status('Decoding audio...');const c=await audioContext(),a=await c.decodeAudioData(await blob.arrayBuffer());if(a.duration>60)throw Error('Use recordings up to 60 seconds');setOriginal(blob,name);const off=new OfflineAudioContext(1,Math.ceil(a.duration*16000),16000),source=off.createBufferSource();source.buffer=a;source.connect(off.destination);source.start();const data=await off.startRendering();status('Detecting melody...');const result=await workerTranscribe(data.getChannelData(0),16000,bpm);if(!result.length)throw Error('No clear pitches detected; original audio is retained.');checkpoint();notes=result;$('bpm').value=bpm;selected=-1;render();centerNotes();status('Detected '+notes.length+' notes. Review pitch and timing.')}
+  catch(e){status(e.message)}finally{setBusy(false)}
+}
+$('upload').onchange=e=>{const f=e.target.files[0];if(f&&!requesting&&recorder?.state!=='recording')importAudio(f,f.name);e.target.value=''};
+$('record').onclick=async()=>{
+  if(recorder?.state==='recording'){recorder.stop();return}if(busy||requesting)return;requesting=true;$('record').disabled=true;let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true});const current=new MediaRecorder(stream);recorder=current;const chunks=[];current.ondataavailable=e=>chunks.push(e.data);current.onstop=()=>{stream.getTracks().forEach(t=>t.stop());$('record').textContent='Record microphone';$('upload').disabled=false;$('record').disabled=false;const ext=current.mimeType.includes('mp4')?'m4a':current.mimeType.includes('ogg')?'ogg':'webm';importAudio(new Blob(chunks,{type:current.mimeType}),'recording.'+ext)};current.onerror=()=>{stream.getTracks().forEach(t=>t.stop());status('Microphone recording failed');$('record').disabled=false;$('upload').disabled=false};current.start();$('record').textContent='Stop recording';$('upload').disabled=true;status('Recording...');setTimeout(()=>{if(current.state==='recording')current.stop()},60000)}catch(e){stream?.getTracks().forEach(t=>t.stop());status(e.message)}finally{requesting=false;$('record').disabled=false}
+};
+function download(data,type,name){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+$('sourceSave').onclick=()=>{if(original)download(original.blob,original.blob.type,original.name)};
+$('export').onclick=()=>{try{download(midiFile(notes,tempo(),Number($('instrument').value)),'audio/midi','resonance.mid')}catch(e){status(e.message)}};
+$('wav').onclick=async()=>{if(busy)return;setBusy(true);try{const p=validateProject(project()),seconds=Math.max(...p.notes.map(n=>(n.start+n.duration)*60/p.bpm))+.15;if(seconds>120)throw Error('WAV export is limited to 120 seconds in the alpha');const c=new OfflineAudioContext(1,Math.ceil(seconds*44100),44100);schedule(c,p,0);const a=await c.startRendering();download(wavFile([a.getChannelData(0)],a.sampleRate),'audio/wav','resonance.wav');status('WAV exported')}catch(e){status(e.message)}finally{setBusy(false)}};
+$('save').onclick=()=>{try{download(JSON.stringify(validateProject(project())),'application/json','resonance.json')}catch(e){status(e.message)}};
+$('load').onchange=async e=>{if(busy)return;const file=e.target.files[0];if(!file)return;setBusy(true);try{if(file.size>1000000)throw Error('Project too large');const p=validateProject(JSON.parse(await file.text()));checkpoint();restore(p);centerNotes();status('Project loaded')}catch(err){status(err.message)}finally{e.target.value='';setBusy(false)}};
+render();centerNotes();

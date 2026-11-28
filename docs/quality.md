@@ -1,0 +1,7 @@
+# Alpha 2 quality gate
+
+Baseline: 5 original unit tests passed in Node 22.16.0. Expanded tests reproduced an octave error near 988 Hz and 1000 Hz. Alpha 2 fixes peak selection and interpolation, input bounds, overlapping same-pitch MIDI events, note hit-testing and drag offset, project undo metadata, and server route handling. Adds background transcription, original recording preview/download, viewport-sized piano-roll rendering, and 16-bit mono WAV export.
+
+Local checks: `npm run check` and `npm test` (16 music tests and one HTTP integration test). Browser test `python tests/browser.py` requires Playwright and Chromium; set CHROMIUM_PATH to a Chromium executable if necessary. Local Chromium navigation was blocked by an administrator policy before the test reached the application. Browser test is written, not passed. Real microphones, noisy human vocals, mobile and Safari/Firefox remain unvalidated. Synthetic tones are not evidence of real-world transcription accuracy. Instrument sounds are still oscillator approximations. No production release until full browser QA and audio-quality validation.
+
+Each change must have appropriate regression coverage. Run unit and integration checks before merge; browser smoke tests must pass before promoting to a user-facing build. Original audio is preserved in memory and downloadable separately, not embedded in the notes project. The alpha handles clean single-note melodies, not arbitrary polyphonic songs.

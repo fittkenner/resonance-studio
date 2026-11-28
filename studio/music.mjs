@@ -1,27 +1,105 @@
-export function frequencyToMidi(hz){return 69+12*Math.log2(hz/440)}
-export function detectPitch(frame,rate){
- const n=frame.length; let mean=0; for(const x of frame)mean+=x/n;
- const x=Float64Array.from(frame,v=>v-mean); let energy=0; for(const v of x)energy+=v*v;
- if(Math.sqrt(energy/n)<0.008)return null;
- const lo=Math.floor(rate/1000),hi=Math.min(Math.ceil(rate/65),Math.floor(n/2));
- const scores=new Float64Array(hi+1);
- for(let lag=lo;lag<=hi;lag++){let a=0,b=0,c=0;for(let i=0;i<n-lag;i++){a+=x[i]*x[i+lag];b+=x[i]*x[i];c+=x[i+lag]*x[i+lag]}scores[lag]=a/Math.sqrt(b*c||1)}
- let best=lo;for(let i=lo+1;i<=hi;i++)if(scores[i]>scores[best])best=i;
- if(scores[best]<.75)return null;
- for(let i=lo+1;i<hi;i++)if(scores[i]>=.9*scores[best]&&scores[i]>=scores[i-1]&&scores[i]>=scores[i+1]){best=i;break}
- return Math.round(frequencyToMidi(rate/best));
+export const LIMITS = Object.freeze({maxNotes: 4000, maxStart: 256, maxDuration: 64, minDuration: 1/16});
+export const PROGRAMS = Object.freeze([0, 40, 33, 73, 81]);
+export const frequencyToMidi = hz => 69 + 12 * Math.log2(hz / 440);
+const finite = Number.isFinite;
+export function validateNote(n) {
+  return !!n && Number.isInteger(n.pitch) && n.pitch >= 0 && n.pitch <= 127 &&
+    finite(n.start) && n.start >= 0 && n.start <= LIMITS.maxStart &&
+    finite(n.duration) && n.duration >= LIMITS.minDuration && n.duration <= LIMITS.maxDuration &&
+    finite(n.velocity) && n.velocity > 0 && n.velocity <= 1;
 }
-export function transcribe(samples,rate,bpm=120){
- const hop=Math.round(rate*.03),size=Math.round(rate*.045),notes=[];let pitch=null,start=0;
- function finish(end){if(pitch!==null&&end-start>=.09)notes.push({pitch,start:start*bpm/60,duration:(end-start)*bpm/60,velocity:.75})}
- for(let i=0;i+size<=samples.length;i+=hop){const p=detectPitch(samples.subarray(i,i+size),rate);if(p!==pitch){finish(i/rate);pitch=p;start=i/rate}}
- finish(samples.length/rate);return notes.filter(n=>n.pitch>=0&&n.pitch<=127);
+export function validateProject(p) {
+  if (!p || p.version !== 1 || !finite(p.bpm) || p.bpm < 40 || p.bpm > 240 ||
+      !PROGRAMS.includes(p.instrument) || !Array.isArray(p.notes) || p.notes.length > LIMITS.maxNotes ||
+      !p.notes.every(validateNote)) throw new Error('Invalid project');
+  return {version: 1, bpm: p.bpm, instrument: p.instrument,
+    notes: p.notes.map(({pitch,start,duration,velocity}) => ({pitch,start,duration,velocity}))};
 }
-export function quantize(notes,step=.25){return notes.map(n=>({...n,start:Math.round(n.start/step)*step,duration:Math.max(step,Math.round(n.duration/step)*step)}))}
-export function midiFile(notes,bpm=120,program=0){
- const events=[];for(const n of notes){let t=Math.max(0,Math.round(n.start*480));events.push([t,0x90,n.pitch,Math.round(n.velocity*127)],[t+Math.max(1,Math.round(n.duration*480)),0x80,n.pitch,0])}
- events.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const tempo=Math.round(60000000/bpm);const track=[0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255,0,192,program];let last=0;
- function vlq(x){const a=[x&127];while((x>>=7)>0)a.unshift((x&127)|128);return a}
- for(const [t,...data] of events){track.push(...vlq(t-last),...data);last=t}track.push(0,255,47,0);
- const l=track.length;return Uint8Array.from([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,l>>>24,l>>>16&255,l>>>8&255,l&255,...track]);
+export function detectPitch(frame, rate) {
+  if (!finite(rate) || rate < 4000 || frame.length < 32) return null;
+  const n = frame.length;
+  let mean = 0;
+  for (const v of frame) mean += v / n;
+  const x = Float64Array.from(frame, v => v - mean);
+  let energy = 0;
+  for (const v of x) energy += v*v;
+  if (!finite(energy) || Math.sqrt(energy/n) < .008) return null;
+  const lo = Math.max(2, Math.floor(rate/1200));
+  const hi = Math.min(Math.ceil(rate/65), Math.floor(n/2));
+  if (hi <= lo) return null;
+  const scores = new Float64Array(hi+2);
+  // Include neighbors beyond the permitted lag range for peak interpolation.
+  for (let lag = lo-1; lag <= hi+1; lag++) {
+    let a=0,b=0,c=0;
+    for (let i=0; i<n-lag; i++) { a+=x[i]*x[i+lag]; b+=x[i]*x[i]; c+=x[i+lag]*x[i+lag]; }
+    scores[lag]=a/Math.sqrt(b*c||1);
+  }
+  const peaks=[];
+  for (let i=lo; i<=hi; i++) if (scores[i]>=scores[i-1] && scores[i]>=scores[i+1]) peaks.push(i);
+  const best=Math.max(0,...peaks.map(i=>scores[i]));
+  if (best<.75) return null;
+  const lag=peaks.find(i=>scores[i]>=Math.max(.75,.9*best));
+  const a=scores[lag-1], b=scores[lag], c=scores[lag+1];
+  const denom=a-2*b+c;
+  const offset=denom ? Math.max(-.5,Math.min(.5,.5*(a-c)/denom)) : 0;
+  const pitch=Math.round(frequencyToMidi(rate/(lag+offset)));
+  return pitch>=0 && pitch<=127 ? pitch : null;
+}
+export function transcribe(samples,rate,bpm=120) {
+  if (!finite(bpm) || bpm<40 || bpm>240 || !finite(rate) || rate<4000) throw new Error('Invalid transcription settings');
+  const hop=Math.round(rate*.03), size=Math.round(rate*.045), notes=[];
+  const frames=[];
+  for (let i=0;i+size<=samples.length;i+=hop) frames.push(detectPitch(samples.subarray(i,i+size),rate));
+  // Suppress isolated pitch glitches without bridging silence.
+  const pitches=frames.map((p,i)=>p!==null && i>0 && i<frames.length-1 && frames[i-1]!==null && frames[i-1]===frames[i+1] ? frames[i-1] : p);
+  let pitch=null,start=0;
+  function finish(end) {
+    if (pitch===null || end-start<.09) return;
+    let at=start*bpm/60, remaining=(end-start)*bpm/60;
+    while (remaining>=LIMITS.minDuration && at<=LIMITS.maxStart && notes.length<LIMITS.maxNotes) {
+      const duration=Math.min(remaining,LIMITS.maxDuration);
+      notes.push({pitch,start:at,duration,velocity:.75}); at+=duration;remaining-=duration;
+    }
+  }
+  for (let i=0;i<pitches.length;i++) {
+    const p=pitches[i];
+    if (p!==pitch) { const t=i*hop/rate;finish(t);pitch=p;start=t; }
+  }
+  finish(samples.length/rate);
+  return notes;
+}
+export function quantize(notes,step=.25) {
+  if (!finite(step) || step<LIMITS.minDuration || step>4) throw new Error('Invalid quantize grid');
+  return notes.map(n=>({...n,start:Math.min(LIMITS.maxStart,Math.round(n.start/step)*step),duration:Math.min(LIMITS.maxDuration,Math.max(step,Math.round(n.duration/step)*step))}));
+}
+export function moveNote(note,deltaPitch,deltaBeat) {
+  return {...note,pitch:Math.max(0,Math.min(127,note.pitch+deltaPitch)),start:Math.max(0,Math.min(LIMITS.maxStart,note.start+deltaBeat))};
+}
+export function hitNote(notes,pitch,beat) {
+  for (let i=notes.length-1;i>=0;i--) if (notes[i].pitch===pitch && beat>=notes[i].start && beat<notes[i].start+notes[i].duration) return i;
+  return -1;
+}
+export function midiFile(notes,bpm=120,program=0) {
+  validateProject({version:1,bpm,instrument:program,notes});
+  const events=[];
+  // A single MIDI channel cannot distinguish overlapping instances of one pitch.
+  // Merge overlapping same-pitch intervals, but retain adjacent retriggers.
+  const sorted=notes.map(n=>({pitch:n.pitch,start:Math.round(n.start*480),end:Math.round(n.start*480)+Math.max(1,Math.round(n.duration*480)),velocity:Math.max(1,Math.round(n.velocity*127))})).sort((a,b)=>a.pitch-b.pitch||a.start-b.start);
+  const merged=[];
+  for (const n of sorted) {const last=merged.at(-1);if(last&&last.pitch===n.pitch&&n.start<last.end){last.end=Math.max(last.end,n.end);last.velocity=Math.max(last.velocity,n.velocity)}else merged.push(n)}
+  for (const n of merged) events.push([n.start,0x90,n.pitch,n.velocity],[n.end,0x80,n.pitch,0]);
+  events.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const tempo=Math.round(60000000/bpm),track=[0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255,0,192,program];let last=0;
+  function vlq(x){const a=[x&127];while((x>>=7)>0)a.unshift((x&127)|128);return a}
+  for(const [t,...data] of events){track.push(...vlq(t-last),...data);last=t}track.push(0,255,47,0);
+  const l=track.length;return Uint8Array.from([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,l>>>24,l>>>16&255,l>>>8&255,l&255,...track]);
+}
+export function wavFile(channels,rate) {
+  if (!Array.isArray(channels)||channels.length<1||channels.length>2||!Number.isInteger(rate)||rate<8000||rate>192000||!channels[0]?.length||!channels.every(c=>c.length===channels[0].length)) throw new Error('Invalid WAV audio');
+  const count=channels.length, frames=channels[0].length, size=frames*count*2;
+  const buf=new ArrayBuffer(44+size),v=new DataView(buf);
+  const str=(at,s)=>{for(let i=0;i<s.length;i++)v.setUint8(at+i,s.charCodeAt(i))};
+  str(0,'RIFF');v.setUint32(4,36+size,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,count,true);v.setUint32(24,rate,true);v.setUint32(28,rate*count*2,true);v.setUint16(32,count*2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,size,true);
+  for(let i=0;i<frames;i++)for(let c=0;c<count;c++){const x=Math.max(-1,Math.min(1,Number(channels[c][i])||0));v.setInt16(44+2*(i*count+c),Math.round(x*(x<0?32768:32767)),true)}
+  return new Uint8Array(buf);
 }
