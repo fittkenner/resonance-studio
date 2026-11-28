@@ -1,3 +1,4 @@
+import {masterWav,stemProject} from './mastering.mjs';
 import {importMidi,MAX_MIDI_BYTES} from './midi-import.mjs';
 import {sessionParts,openSession,MAX_SESSION_SIZE} from './session.mjs';
 import {GM_NAMES,GM_FAMILIES,previewWave,isDrumPitch,drumName} from './instruments.mjs';
@@ -5,6 +6,7 @@ import {LIMITS,validateNote,quantize,wavFile,moveNote,hitNote,peakLimit,resizeNo
 import {MAX_TRACKS,makeTrack,validateArrangement,transpose,snapToScale,harmony,bassline,audibleTracks,arrangementMidi,shiftTrack,timelineOverview,melodyVariation,chords,drumPattern} from './arrangement.mjs';
 const $=id=>document.getElementById(id),roll=$('roll');
 let notes=[],history=[],redoHistory=[],selected=-1,ctx,voices=[],recorder,drag=null,busy=false,requesting=false,original=null,originalURL=null;
+let wavURL=null;
 let playToken=0,tracks=[makeTrack()],active=0,renderAbort=null,sampledAvailable=false,neuralAvailable=false,currentBpm=120,variationSeed=1;
 for(let i=0;i<GM_FAMILIES.length;i++){
   const group=document.createElement('optgroup');group.label=GM_FAMILIES[i];
@@ -74,7 +76,7 @@ function render(){
   space.style.width=Math.max(roll.clientWidth,Math.ceil(left+beat*Math.max(16,...notes.map(n=>n.start+n.duration+1))))+'px';space.style.height=(high-low+1)*row+'px';draw();
   renderTracks();if(!drag)renderTimeline();$('count').textContent=notes.length+' editable notes';$('undo').disabled=!history.length||!!captureLocked();$('redo').disabled=!redoHistory.length||!!captureLocked();
   for(const k of ['pitch','start','duration']){$(k).disabled=!notes[selected]||!!captureLocked();$(k).value=notes[selected]?.[k]??''}$('pitch').min=isDrum()?35:0;$('pitch').max=isDrum()?81:127;$('velocity').disabled=!notes[selected]||!!captureLocked();$('velocity').value=notes[selected]?Math.max(1,Math.round(notes[selected].velocity*100)):'';
-  $('apply').disabled=$('delete').disabled=!notes[selected]||!!captureLocked();const audible=audibleTracks(project()).length>0;$('play').disabled=$('export').disabled=!audible||!!captureLocked();$('wav').disabled=!audible||!!captureLocked();
+  $('apply').disabled=$('delete').disabled=!notes[selected]||!!captureLocked();const audible=audibleTracks(project()).length>0;$('play').disabled=$('export').disabled=!audible||!!captureLocked();$('wav').disabled=!audible||!!captureLocked();$('stem').disabled=!notes.length||tracks[active].volume===0||!!captureLocked();for(const id of ['normalize','fade','lowCut'])$(id).disabled=!!captureLocked();
 }
 function centerNotes(){const p=notes.length?notes[0].pitch:isDrum()?42:72;roll.scrollTop=Math.max(0,(high-p)*row-roll.clientHeight/2);roll.scrollLeft=0;draw()}
 roll.addEventListener('scroll',draw);new ResizeObserver(()=>render()).observe(roll);
@@ -180,13 +182,20 @@ $('record').onclick=async()=>{
 function download(data,type,name){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 $('sourceSave').onclick=()=>{if(original)download(original.blob,original.blob.type,original.name)};
 $('export').onclick=()=>{try{download(arrangementMidi(project()),'audio/midi','resonance.mid')}catch(e){status(e.message)}};
-$('wav').onclick=async()=>{
-  if(captureLocked())return;stop();setBusy(true);
-  try{status('Rendering WAV...');const p=validateArrangement(project());if(soundEngine()==='sampled'){status('Rendering sampled instruments...');download(await requestSampled(p),'audio/wav','resonance.wav')}
-    else{const seconds=Math.max(...audibleTracks(p).flatMap(t=>t.notes.map(n=>(n.start+n.duration)*60/p.bpm)))+.15;if(seconds>120)throw Error('WAV export is limited to 120 seconds in the alpha');const c=new OfflineAudioContext(2,Math.ceil(seconds*44100),44100);schedule(c,p,0);const a=await c.startRendering();download(wavFile(peakLimit([a.getChannelData(0),a.getChannelData(1)]),a.sampleRate),'audio/wav','resonance.wav')}
-    status('WAV exported');
+function clearWav(){if(wavURL)URL.revokeObjectURL(wavURL);wavURL=null;const link=$('wavDownload');link.hidden=true;link.removeAttribute('href');}
+window.addEventListener('pagehide',clearWav);
+async function exportAudio(stem=false){
+  if(captureLocked())return;stop();clearWav();setBusy(true);
+  try{
+    status('Rendering WAV...');const p=stem?stemProject(project()):validateArrangement(project());let bytes;
+    const settings={normalize:$('normalize').checked,lowCut:$('lowCut').checked,fade:Number($('fade').value)};
+    if(soundEngine()==='sampled'){status('Rendering sampled instruments...');bytes=await requestSampled(p)}
+    else{const duration=Math.max(...audibleTracks(p).flatMap(t=>t.notes.map(n=>(n.start+n.duration)*60/p.bpm)));if(!Number.isFinite(duration)||duration>120)throw Error('WAV export is limited to 120 seconds in the alpha');const c=new OfflineAudioContext(2,Math.ceil((duration+.15)*44100),44100);schedule(c,p,0);const a=await c.startRendering();bytes=wavFile(peakLimit([a.getChannelData(0),a.getChannelData(1)]),a.sampleRate)}
+    const mastered=masterWav(bytes,settings);wavURL=URL.createObjectURL(new Blob([mastered],{type:'audio/wav'}));
+    const link=$('wavDownload');link.href=wavURL;link.download=stem?'resonance-track.wav':'resonance.wav';link.textContent=stem?'Save rendered track WAV':'Save rendered mix WAV';link.hidden=false;status('WAV ready to save');
   }catch(e){status(e.message)}finally{setBusy(false)}
-};
+}
+$('wav').onclick=()=>exportAudio(false);$('stem').onclick=()=>exportAudio(true);
 $('save').onclick=()=>{try{download(JSON.stringify(validateArrangement(project())),'application/json','resonance.json')}catch(e){status(e.message)}};
 $('load').onchange=async e=>{if(captureLocked()){e.target.value='';return}const file=e.target.files[0];if(!file)return;setBusy(true);stop();try{if(file.size>1000000)throw Error('Project too large');const p=validateArrangement(JSON.parse(await file.text()));checkpoint();restore(p);setOriginal(null,'');centerNotes();status('Project loaded')}catch(err){status(err.message)}finally{e.target.value='';setBusy(false)}};
 $('saveSession').onclick=async()=>{if(captureLocked())return;setBusy(true);try{const parts=await sessionParts(project(),original),blob=new Blob(parts,{type:'application/octet-stream'});download(blob,'application/octet-stream','resonance.resonance');status('Full session saved')}catch(e){status(e.message)}finally{setBusy(false)}};

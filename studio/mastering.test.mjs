@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {masterWav,stemProject} from './mastering.mjs';
+import {wavFile} from './music.mjs';
+import {makeTrack} from './arrangement.mjs';
+const samples=(amp=.2,frequency=440,n=4410)=>Float32Array.from({length:n},(_,i)=>amp*Math.sin(2*Math.PI*frequency*i/44100));
+const wav=(a,b=a)=>wavFile([a,b],44100);
+const pcm=b=>{const v=new DataView(b.buffer,b.byteOffset,b.byteLength);return Array.from({length:(b.length-44)/2},(_,i)=>v.getInt16(44+i*2,true))};
+const peak=b=>Math.max(...pcm(b).map(Math.abs));
+test('master bypass is byte-exact and never changes input',()=>{const b=wav(samples()),original=b.slice();assert.deepEqual(masterWav(b),original);masterWav(b,{normalize:true,fade:.02,lowCut:true});assert.deepEqual(b,original)});
+test('master peak normalization targets -1 dBFS without clipping or stereo shift',()=>{const l=samples(.2),r=samples(.1);const b=masterWav(wav(l,r),{normalize:true});assert.ok(Math.abs(peak(b)-29205)<3);const x=pcm(b);const energy=c=>x.filter((_,i)=>i%2===c).reduce((s,y)=>s+y*y,0);assert.ok(Math.abs(energy(0)/energy(1)-4)<.01)});
+test('master handles silence and fades short clips safely',()=>{const a=new Float32Array(32);assert.equal(peak(masterWav(wav(a),{normalize:true,lowCut:true,fade:.5})),0);const x=pcm(masterWav(wav(Float32Array.from({length:32},()=>.4)),{fade:.5}));assert.deepEqual(x.slice(0,2),[0,0]);assert.deepEqual(x.slice(-2),[0,0]);assert.ok(Math.max(...x)>0)});
+test('master low cut removes DC without suppressing most 440Hz signal',()=>{const a=Float32Array.from({length:4410},()=>.4),b=samples(.2,440);const dc=pcm(masterWav(wav(a),{lowCut:true}));assert.ok(Math.abs(dc.at(-1))<3);assert.ok(peak(masterWav(wav(b),{lowCut:true}))>5000)});
+test('master rejects truncated, mono, wrong-rate and invalid settings',()=>{const b=wav(samples());for(const x of [b.slice(0,-2),wavFile([samples()],44100),wavFile([samples(),samples()],16000)])assert.throws(()=>masterWav(x),/Invalid/);assert.throws(()=>masterWav(b,{fade:99}),/Invalid/);const bad=b.slice();bad[20]=3;assert.throws(()=>masterWav(bad),/Invalid/)});
+test('stem isolates active track while retaining its notes, program and mix',()=>{const note={pitch:60,start:2,duration:1,velocity:.7},p={version:3,bpm:110,active:1,tracks:[{...makeTrack('Other',0,[note]),solo:true},{...makeTrack('Violin',40,[note]),muted:true,pan:-.3,volume:.7}]};const copy=structuredClone(p),s=stemProject(p);assert.equal(s.tracks.length,1);assert.equal(s.active,0);assert.equal(s.tracks[0].instrument,40);assert.equal(s.tracks[0].muted,false);assert.equal(s.tracks[0].solo,false);assert.equal(s.tracks[0].pan,-.3);assert.deepEqual(s.tracks[0].notes,[note]);assert.deepEqual(p,copy);p.tracks[1].volume=0;assert.throws(()=>stemProject(p),/audible/)});

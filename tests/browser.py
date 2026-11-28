@@ -82,9 +82,9 @@ def run():
             page.locator('#instrument').select_option('40');page.locator('#play').click();page.wait_for_timeout(200);page.locator('#stop').click()
             with page.expect_download() as d: page.locator('#export').click()
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[:4]==b'MThd' and bytes([0xc0,40]) in midi
-            with page.expect_download(timeout=30000) as d:
-                page.locator('#wav').click()
-                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+            page.locator('#wav').click()
+            expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
             with wave.open(str(d.value.path()),'rb') as w:
                 assert w.getframerate()==44100 and w.getnchannels()==2 and w.getnframes()>10000
                 frames=w.readframes(w.getnframes());assert any(frames)
@@ -94,11 +94,13 @@ def run():
                 page.locator('#instrument').select_option('42')
                 page.locator('#play').click();expect(page.locator('#status')).to_have_text('Playing sampled instruments',timeout=30000)
                 page.locator('#stop').click();expect(page.locator('#status')).to_have_text('Playback stopped')
-                with page.expect_download(timeout=30000) as d: page.locator('#wav').click()
+                page.locator('#wav').click()
+                expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+                with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
                 with wave.open(str(d.value.path()),'rb') as w:
                     assert w.getframerate()==44100 and w.getnchannels()==2 and w.getsampwidth()==2
                     frames=w.readframes(w.getnframes());assert any(frames)
-                expect(page.locator('#status')).to_have_text('WAV exported')
+                expect(page.locator('#status')).to_have_text('WAV ready to save')
                 page.locator('#soundEngine').select_option('basic');page.locator('#instrument').select_option('40')
                 print('PASS: real sampled cello preview, stop, stereo WAV and basic mode restoration')
 
@@ -120,15 +122,15 @@ def run():
             combined=save_project();assert combined['tracks'][0]['notes']==legacy['notes'] and combined['tracks'][1]['notes']==harmony_project['tracks'][1]['notes']
             with page.expect_download() as d: page.locator('#export').click()
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[8:12]==bytes([0,1,0,4]) and bytes([0xc0,0]) in midi and bytes([0xc1,40]) in midi and bytes([0xc2,33]) in midi
-            with page.expect_download(timeout=30000) as d:
-                page.locator('#wav').click()
-                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+            page.locator('#wav').click()
+            expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
             mixed=pathlib.Path(d.value.path()).read_bytes()
             assert mixed[:4]==b'RIFF' and len(mixed)>10000
             page.locator('#mute').check();with_mute=save_project();assert with_mute['tracks'][2]['muted']
-            with page.expect_download(timeout=30000) as d:
-                page.locator('#wav').click()
-                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+            page.locator('#wav').click()
+            expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
             assert pathlib.Path(d.value.path()).read_bytes()!=mixed
             with page.expect_download() as d: page.locator('#export').click()
             assert pathlib.Path(d.value.path()).read_bytes()[11]==3
@@ -144,12 +146,26 @@ def run():
             page.locator('#solo').check();mix_project=save_project();assert mix_project['tracks'][0]['volume']==.5 and mix_project['tracks'][0]['pan']==-1 and mix_project['tracks'][0]['solo']
             with page.expect_download() as d: page.locator('#export').click()
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[11]==2 and bytes([0xb0,7,50]) in midi and bytes([0xb0,10,0]) in midi
-            with page.expect_download(timeout=30000) as d:
-                page.locator('#wav').click()
-                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+            page.locator('#wav').click()
+            expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
             with wave.open(str(d.value.path()),'rb') as w:
                 raw=w.readframes(w.getnframes());assert w.getnchannels()==2
             samples=struct.unpack('<'+'h'*(len(raw)//2),raw);left=sum(x*x for x in samples[::2]);right=sum(x*x for x in samples[1::2]);assert left>0 and left>right*5,(left,right)
+            # Save link is persistent; the same rendered bytes can be downloaded again.
+            solo_bytes=pathlib.Path(d.value.path()).read_bytes()
+            with page.expect_download() as again: page.locator('#wavDownload').click()
+            assert pathlib.Path(again.value.path()).read_bytes()==solo_bytes
+            # Stem isolation is explicit, and WAV-only processing leaves the project intact.
+            page.locator('#normalize').check();page.locator('#fade').select_option('0.02');page.locator('#lowCut').check()
+            page.locator('#stem').click();expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+            with page.expect_download() as stem: page.locator('#wavDownload').click()
+            assert stem.value.suggested_filename=='resonance-track.wav'
+            with wave.open(str(stem.value.path()),'rb') as w: raw=w.readframes(w.getnframes());assert w.getnchannels()==2
+            assert raw[:4]==b'\0'*4 and raw[-4:]==b'\0'*4 and any(raw)
+            assert save_project()==mix_project
+            page.locator('#normalize').uncheck();page.locator('#fade').select_option('0');page.locator('#lowCut').uncheck()
+            print('PASS: explicit WAV save/retry, isolated track, mastering, project preservation')
             page.locator('#undo').click();expect(page.locator('#solo')).not_to_be_checked();page.locator('#redo').click();expect(page.locator('#solo')).to_be_checked();assert save_project()==mix_project
             page.locator('#shiftRight').click();after=save_project();assert after['tracks'][0]['notes'][0]['start']==mix_project['tracks'][0]['notes'][0]['start']+4
             page.locator('#shiftLeft').click();returned=save_project();assert all(math.isclose(a['start'],b['start'],abs_tol=1e-9) and a['pitch']==b['pitch'] and a['duration']==b['duration'] for a,b in zip(returned['tracks'][0]['notes'],mix_project['tracks'][0]['notes']))
@@ -168,13 +184,15 @@ def run():
             percussion=save_project();assert percussion['tracks'][1]['percussion'] and len(percussion['tracks'][1]['notes'])>=12
             with page.expect_download() as d: page.locator('#export').click()
             midi=pathlib.Path(d.value.path()).read_bytes();assert bytes([0x99,36]) in midi and bytes([0x99,38]) in midi
-            with page.expect_download(timeout=30000) as d:
-                page.locator('#wav').click();expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+            page.locator('#wav').click()
+            expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
             with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
             if os.environ.get('RESONANCE_SOUNDFONT'):
                 page.locator('#soundEngine').select_option('sampled')
-                with page.expect_download(timeout=30000) as d:
-                    page.locator('#wav').click();expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+                page.locator('#wav').click()
+                expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
+                with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
                 with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
                 page.locator('#soundEngine').select_option('basic')
             page.locator('#loadMidi').set_input_files({'name':'export.mid','mimeType':'audio/midi','buffer':midi});expect(page.locator('#status')).to_contain_text('MIDI imported.');imported=save_project();assert len(imported['tracks'])==2 and imported['tracks'][1]['percussion']
