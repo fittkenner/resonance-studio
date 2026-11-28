@@ -1,0 +1,5 @@
+# Product architecture and release gates
+
+Local-first editable notes are the canonical representation. The alpha implements monophonic DSP pitch estimation, not machine learning. Browser audio stays local. Instrument previews are oscillator approximations, not realistic samples. Future providers: Basic Pitch for ML transcription, licensed SoundFonts for realistic playback, symbolic arrangement engine for harmony and bass, ACE-Step for audio generation. Keep these behind provider interfaces. Preserve source recordings and user edits in future versioned projects. Before cloud release: authentication, storage isolation, abuse limits, license audit, browser compatibility, audio quality benchmarks, accessibility, and deployment smoke tests. No paid resources provisioned by default.
+
+Run npm test and npm start (Node 20+). Microphone requires localhost or HTTPS. Alpha supports short clean single-note melodies; polyphonic audio and noisy vocals are not supported reliably. Select a note and press Delete to remove it. Current project saves notes only, not original audio. No cloud storage or AI inference yet.
