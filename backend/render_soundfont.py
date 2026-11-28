@@ -60,6 +60,8 @@ def synthesize(font, midi=None, seconds=0):
         for program in range(128):
             if select(synth, 0, font_id, 0, program) != 0:
                 raise RuntimeError('SoundFont must contain all 128 GM melodic programs')
+        if select(synth, 9, font_id, 128, 0) != 0:
+            raise RuntimeError('SoundFont must contain a GM standard percussion kit')
         if midi is None:
             return b''
         if not (0 < seconds <= MAX_SECONDS) or not midi.startswith(b'MThd') or len(midi) > 262144:

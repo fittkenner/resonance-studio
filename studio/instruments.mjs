@@ -22,3 +22,8 @@ export const GM_FAMILIES=Object.freeze(['Pianos','Chromatic percussion','Organs'
 // Deliberately basic family approximations; actual timbres require the sampled engine.
 const FAMILY_WAVE=['triangle','sine','square','triangle','triangle','sawtooth','triangle','sawtooth','sawtooth','sine','square','triangle','sine','triangle','sine','square'];
 export function previewWave(program){if(!GM_PROGRAMS.includes(program))throw Error('Invalid MIDI instrument');return program===81?'square':FAMILY_WAVE[Math.floor(program/8)]}
+
+// General MIDI channel 10 standard percussion note names (35 through 81).
+export const DRUM_NAMES=Object.freeze(['Acoustic Bass Drum','Bass Drum','Side Stick','Acoustic Snare','Hand Clap','Electric Snare','Low Floor Tom','Closed Hi-Hat','High Floor Tom','Pedal Hi-Hat','Low Tom','Open Hi-Hat','Low-Mid Tom','Hi-Mid Tom','Crash Cymbal 1','High Tom','Ride Cymbal 1','Chinese Cymbal','Ride Bell','Tambourine','Splash Cymbal','Cowbell','Crash Cymbal 2','Vibraslap','Ride Cymbal 2','Hi Bongo','Low Bongo','Mute Hi Conga','Open Hi Conga','Low Conga','High Timbale','Low Timbale','High Agogo','Low Agogo','Cabasa','Maracas','Short Whistle','Long Whistle','Short Guiro','Long Guiro','Claves','Hi Wood Block','Low Wood Block','Mute Cuica','Open Cuica','Mute Triangle','Open Triangle']);
+export const isDrumPitch=p=>Number.isInteger(p)&&p>=35&&p<=81;
+export const drumName=p=>isDrumPitch(p)?DRUM_NAMES[p-35]:'';

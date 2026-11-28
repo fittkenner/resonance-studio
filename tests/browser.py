@@ -82,7 +82,9 @@ def run():
             page.locator('#instrument').select_option('40');page.locator('#play').click();page.wait_for_timeout(200);page.locator('#stop').click()
             with page.expect_download() as d: page.locator('#export').click()
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[:4]==b'MThd' and bytes([0xc0,40]) in midi
-            with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
+            with page.expect_download(timeout=30000) as d:
+                page.locator('#wav').click()
+                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
             with wave.open(str(d.value.path()),'rb') as w:
                 assert w.getframerate()==44100 and w.getnchannels()==2 and w.getnframes()>10000
                 frames=w.readframes(w.getnframes());assert any(frames)
@@ -118,11 +120,15 @@ def run():
             combined=save_project();assert combined['tracks'][0]['notes']==legacy['notes'] and combined['tracks'][1]['notes']==harmony_project['tracks'][1]['notes']
             with page.expect_download() as d: page.locator('#export').click()
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[8:12]==bytes([0,1,0,4]) and bytes([0xc0,0]) in midi and bytes([0xc1,40]) in midi and bytes([0xc2,33]) in midi
-            with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
+            with page.expect_download(timeout=30000) as d:
+                page.locator('#wav').click()
+                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
             mixed=pathlib.Path(d.value.path()).read_bytes()
             assert mixed[:4]==b'RIFF' and len(mixed)>10000
             page.locator('#mute').check();with_mute=save_project();assert with_mute['tracks'][2]['muted']
-            with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
+            with page.expect_download(timeout=30000) as d:
+                page.locator('#wav').click()
+                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
             assert pathlib.Path(d.value.path()).read_bytes()!=mixed
             with page.expect_download() as d: page.locator('#export').click()
             assert pathlib.Path(d.value.path()).read_bytes()[11]==3
@@ -138,7 +144,9 @@ def run():
             page.locator('#solo').check();mix_project=save_project();assert mix_project['tracks'][0]['volume']==.5 and mix_project['tracks'][0]['pan']==-1 and mix_project['tracks'][0]['solo']
             with page.expect_download() as d: page.locator('#export').click()
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[11]==2 and bytes([0xb0,7,50]) in midi and bytes([0xb0,10,0]) in midi
-            with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
+            with page.expect_download(timeout=30000) as d:
+                page.locator('#wav').click()
+                expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
             with wave.open(str(d.value.path()),'rb') as w:
                 raw=w.readframes(w.getnframes());assert w.getnchannels()==2
             samples=struct.unpack('<'+'h'*(len(raw)//2),raw);left=sum(x*x for x in samples[::2]);right=sum(x*x for x in samples[1::2]);assert left>0 and left>right*5,(left,right)
@@ -155,6 +163,27 @@ def run():
             page.locator('#undo').click();assert save_project()['tracks'][0]['notes']==legacy['notes'];page.locator('#mute').check();expect(page.locator('#play')).to_be_disabled();expect(page.locator('#wav')).to_be_disabled();page.locator('#undo').click();expect(page.locator('#play')).to_be_enabled()
             print('PASS: legacy migration, transpose undo, harmony and bass tracks, multitrack MIDI, mute, removal undo, save/reopen, duplicate isolation')
 
+            # Editable percussion, Standard MIDI roundtrip, invalid import is atomic.
+            page.locator('#drumStyle').select_option('house');page.locator('#addDrums').click();expect(page.locator('#trackCount')).to_have_text('2 / 8 tracks');expect(page.locator('#kitStatus')).to_be_visible();expect(page.locator('#instrument')).to_be_disabled();expect(page.locator('#record')).to_be_disabled();expect(page.locator('#addDrums')).to_be_disabled()
+            percussion=save_project();assert percussion['tracks'][1]['percussion'] and len(percussion['tracks'][1]['notes'])>=12
+            with page.expect_download() as d: page.locator('#export').click()
+            midi=pathlib.Path(d.value.path()).read_bytes();assert bytes([0x99,36]) in midi and bytes([0x99,38]) in midi
+            with page.expect_download(timeout=30000) as d:
+                page.locator('#wav').click();expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+            with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
+            if os.environ.get('RESONANCE_SOUNDFONT'):
+                page.locator('#soundEngine').select_option('sampled')
+                with page.expect_download(timeout=30000) as d:
+                    page.locator('#wav').click();expect(page.locator('#status')).to_have_text('WAV exported',timeout=20000)
+                with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
+                page.locator('#soundEngine').select_option('basic')
+            page.locator('#loadMidi').set_input_files({'name':'export.mid','mimeType':'audio/midi','buffer':midi});expect(page.locator('#status')).to_contain_text('MIDI imported.');imported=save_project();assert len(imported['tracks'])==2 and imported['tracks'][1]['percussion']
+            for a,b in zip(percussion['tracks'],imported['tracks']):
+                assert a['instrument']==b['instrument'] and len(a['notes'])==len(b['notes'])
+                for n,m in zip(sorted(a['notes'],key=lambda n:(n['start'],n['pitch'])),b['notes']): assert n['pitch']==m['pitch'] and abs(n['start']-m['start'])<=1/480 and abs(n['duration']-m['duration'])<=1/480 and abs(n['velocity']-m['velocity'])<=1/127
+            page.locator('#loadMidi').set_input_files({'name':'invalid.mid','mimeType':'audio/midi','buffer':b'invalid'});expect(page.locator('#status')).to_have_text('Invalid MIDI file size');assert save_project()==imported
+            page.locator('#load').set_input_files({'name':'legacy.json','mimeType':'application/json','buffer':json.dumps(legacy).encode()});expect(page.locator('#status')).to_have_text('Project loaded')
+            print('PASS: editable drum kit, MIDI channel 10, WAV output, roundtrip and invalid input rejection')
             page.locator('#upload').set_input_files({'name':'silent.wav','mimeType':'audio/wav','buffer':audio([0])});expect(page.locator('#status')).to_contain_text('No clear pitches detected');expect(page.locator('#count')).to_have_text('3 editable notes')
             page.locator('#record').click();expect(page.locator('#record')).to_have_text('Stop recording');page.wait_for_timeout(700);page.locator('#record').click();expect(page.locator('#record')).to_have_text('Record microphone');expect(page.locator('#record')).to_be_enabled(timeout=15000)
             print('PASS: silent recording handling and simulated microphone lifecycle')

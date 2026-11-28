@@ -1,16 +1,18 @@
+import {isDrumPitch} from './instruments.mjs';
 import {LIMITS,PROGRAMS,validateProject,validateNote,midiTrackData} from './music.mjs';
 export const MAX_TRACKS=8;
-export const makeTrack=(name='Melody',instrument=0,notes=[])=>({name,instrument,notes,muted:false,solo:false,volume:1,pan:0});
+export const makeTrack=(name='Melody',instrument=0,notes=[])=>({name,instrument,notes,muted:false,solo:false,volume:1,pan:0,percussion:false});
 export function validateArrangement(p){
   if(p?.version===1){const old=validateProject(p);return {version:3,bpm:old.bpm,active:0,tracks:[makeTrack('Melody',old.instrument,old.notes)]}}
   if(!p||![2,3].includes(p.version)||!Number.isFinite(p.bpm)||p.bpm<40||p.bpm>240||!Array.isArray(p.tracks)||p.tracks.length<1||p.tracks.length>MAX_TRACKS||!Number.isInteger(p.active)||p.active<0||p.active>=p.tracks.length)throw Error('Invalid project');
-  let total=0;
+  let total=0,drums=0;
   const tracks=p.tracks.map(t=>{
     if(!t||typeof t.name!=='string'||!t.name.trim()||t.name.length>60||typeof t.muted!=='boolean'||!PROGRAMS.includes(t.instrument)||!Array.isArray(t.notes)||t.notes.length>LIMITS.maxNotes||!t.notes.every(validateNote))throw Error('Invalid project');
-    const volume=p.version===2?1:t.volume,pan=p.version===2?0:t.pan,solo=p.version===2?false:t.solo;
+    const volume=p.version===2?1:t.volume,pan=p.version===2?0:t.pan,solo=p.version===2?false:t.solo,percussion=p.version===2||!Object.hasOwn(t,'percussion')?false:t.percussion;
+    if(typeof percussion!=='boolean'||(percussion&&(++drums>1||t.instrument!==0||!t.notes.every(n=>isDrumPitch(n.pitch)))))throw Error('Invalid percussion track');
     if(!Number.isFinite(volume)||volume<0||volume>1||!Number.isFinite(pan)||pan< -1||pan>1||typeof solo!=='boolean')throw Error('Invalid track mixer');
     total+=t.notes.length;if(total>LIMITS.maxNotes)throw Error('Project note limit reached');
-    return {name:t.name.trim(),instrument:t.instrument,muted:t.muted,solo,volume,pan,notes:t.notes.map(({pitch,start,duration,velocity})=>({pitch,start,duration,velocity}))};
+    return {name:t.name.trim(),instrument:t.instrument,muted:t.muted,solo,volume,pan,percussion,notes:t.notes.map(({pitch,start,duration,velocity})=>({pitch,start,duration,velocity}))};
   });
   return {version:3,bpm:p.bpm,active:p.active,tracks};
 }
@@ -74,6 +76,18 @@ export function arrangementMidi(p){
   const valid=validateArrangement(p),tracks=audibleTracks(valid);if(!tracks.length)throw Error('No audible notes to export');
   const tempo=Math.round(60000000/valid.bpm),conductor=trackChunk([0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255,0,255,47,0]);
   const count=tracks.length+1,bytes=[77,84,104,100,0,0,0,6,0,1,0,count,1,224,...conductor];
-  for(let i=0;i<tracks.length;i++)bytes.push(...trackChunk(midiTrackData(tracks[i].notes,tracks[i].instrument,i,null,{volume:tracks[i].volume,pan:tracks[i].pan})));
+  for(let i=0;i<tracks.length;i++)bytes.push(...trackChunk(midiTrackData(tracks[i].notes,tracks[i].instrument,tracks[i].percussion?9:i,null,{volume:tracks[i].volume,pan:tracks[i].pan})));
   return Uint8Array.from(bytes);
+}
+
+export function drumPattern(beats=16,style='pop'){
+  if(!Number.isFinite(beats)||beats<=0||beats>320||!['pop','house','hiphop'].includes(style))throw Error('Invalid rhythm settings');
+  const end=Math.min(beats,256.5),notes=[];
+  const add=(pitch,start,duration,velocity)=>{if(start>=end||start>LIMITS.maxStart)return;duration=Math.min(duration,end-start);const n={pitch,start,duration,velocity};if(validateNote(n))notes.push(n)};
+  for(let bar=0;bar<end;bar+=4){
+    for(const beat of (style==='house'?[0,1,2,3]:style==='hiphop'?[0,1.5,2.5]:[0,2]))add(36,bar+beat,.25,.9);
+    for(const beat of [1,3])add(38,bar+beat,.25,.78);
+    for(let i=0;i<8;i++)add(i%2===1&&style==='house'?46:42,bar+i*.5,.125,i%2===0?.5:.38);
+  }
+  return notes.sort((a,b)=>a.start-b.start||a.pitch-b.pitch);
 }
