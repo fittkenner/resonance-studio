@@ -46,13 +46,40 @@ export function detectPitch(frame, rate) {
   const pitch=Math.round(frequencyToMidi(rate/(lag+offset)));
   return pitch>=0 && pitch<=127 ? pitch : null;
 }
+// Suppress short, adjacent-pitch excursions within a continuous voiced phrase.
+// A genuine sustained pitch change (three 30 ms frames) remains distinct.
+// Never bridge an unvoiced interval; separated repeated notes must survive.
+function stabilizeVibrato(frames) {
+  const out=frames.slice();
+  for(let begin=0;begin<out.length;){
+    if(out[begin]===null){begin++;continue}
+    let end=begin+1;
+    while(end<out.length&&out[end]!==null)end++;
+    const runs=[];
+    for(let i=begin;i<end;){let j=i+1;while(j<end&&out[j]===out[i])j++;runs.push({start:i,end:j,pitch:out[i]});i=j}
+    const stable=runs.filter(r=>r.end-r.start>=3);
+    if(!stable.length){
+      const pitches=out.slice(begin,end).sort((a,b)=>a-b);
+      if(pitches.length>=3&&pitches.at(-1)-pitches[0]<=2)out.fill(pitches[Math.floor((pitches.length-1)/2)],begin,end);
+    }else{
+      for(let k=0;k<=stable.length;k++){
+        const before=stable[k-1],after=stable[k];
+        const lo=before?.end??begin,hi=after?.start??end;
+        const target=before?.pitch??after?.pitch;
+        if(lo<hi&&(!before||!after||before.pitch===after.pitch)&&out.slice(lo,hi).every(p=>Math.abs(p-target)<=1))out.fill(target,lo,hi);
+      }
+    }
+    begin=end;
+  }
+  return out;
+}
 export function transcribe(samples,rate,bpm=120) {
   if (!finite(bpm) || bpm<40 || bpm>240 || !finite(rate) || rate<4000) throw new Error('Invalid transcription settings');
   const hop=Math.round(rate*.03), size=Math.round(rate*.045), notes=[];
   const frames=[];
   for (let i=0;i+size<=samples.length;i+=hop) frames.push(detectPitch(samples.subarray(i,i+size),rate));
   // Suppress isolated pitch glitches without bridging silence.
-  const pitches=frames.map((p,i)=>p!==null && i>0 && i<frames.length-1 && frames[i-1]!==null && frames[i-1]===frames[i+1] ? frames[i-1] : p);
+  const pitches=stabilizeVibrato(frames.map((p,i)=>p!==null && i>0 && i<frames.length-1 && frames[i-1]!==null && frames[i-1]===frames[i+1] ? frames[i-1] : p));
   let pitch=null,start=0;
   function finish(end) {
     if (pitch===null || end-start<.09) return;
