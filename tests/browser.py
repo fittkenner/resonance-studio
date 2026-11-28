@@ -38,11 +38,11 @@ def run():
             assert pathlib.Path(d.value.path()).read_bytes()==recording
             print('PASS: actual WAV import, worker transcription, original preservation')
             with page.expect_download() as d: page.locator('#save').click()
-            project=json.loads(pathlib.Path(d.value.path()).read_bytes());assert [n['pitch'] for n in project['notes']]==[57,60,64]
+            project=json.loads(pathlib.Path(d.value.path()).read_bytes());assert [n['pitch'] for n in project['tracks'][0]['notes']]==[57,60,64]
             # Select a non-grid-aligned note through the canvas, edit it, and drag back to initial point.
             def point(n,delta=.06):
                 return page.locator('canvas').evaluate('(c, n) => {const r=c.getBoundingClientRect(),s=document.querySelector("#roll");return {x:r.left+55+n.start*80-s.scrollLeft,y:r.top+(127-n.pitch)*22+11-s.scrollTop}}',{**n,'start':n['start']+delta})
-            n=project['notes'][1];a=point(n);page.mouse.click(a['x'],a['y']);expect(page.locator('#pitch')).to_have_value('60')
+            n=project['tracks'][0]['notes'][1];a=point(n);page.mouse.click(a['x'],a['y']);expect(page.locator('#pitch')).to_have_value('60')
             page.mouse.move(a['x'],a['y']);page.mouse.down();page.mouse.move(a['x']+40,a['y']-44);page.mouse.move(a['x'],a['y']);page.mouse.up();expect(page.locator('#pitch')).to_have_value('60');assert abs(float(page.locator('#start').input_value())-n['start'])<1e-8
             page.locator('#pitch').fill('62');page.locator('#apply').click();expect(page.locator('#pitch')).to_have_value('62')
             page.locator('#delete').click();expect(page.locator('#count')).to_have_text('2 editable notes');page.locator('#undo').click();expect(page.locator('#count')).to_have_text('3 editable notes')
@@ -58,6 +58,39 @@ def run():
             page.locator('#bpm').fill('140');page.locator('#bpm').press('Tab');page.locator('#load').set_input_files({'name':'project.json','mimeType':'application/json','buffer':json.dumps(project).encode()});expect(page.locator('#status')).to_have_text('Project loaded');expect(page.locator('#bpm')).to_have_value('120');page.locator('#undo').click();expect(page.locator('#bpm')).to_have_value('140');expect(page.locator('#instrument')).to_have_value('40')
             page.locator('#load').set_input_files({'name':'bad.json','mimeType':'application/json','buffer':b'{"version":1,"bpm":120,"instrument":0,"notes":[null]}'});expect(page.locator('#status')).to_have_text('Invalid project');expect(page.locator('#count')).to_have_text('3 editable notes')
             print('PASS: project restoration, undo metadata, invalid input rejection')
+            # Legacy projects migrate into the multi-track schema.
+            legacy={'version':1,'bpm':120,'instrument':0,'notes':project['tracks'][0]['notes']}
+            page.locator('#load').set_input_files({'name':'legacy.json','mimeType':'application/json','buffer':json.dumps(legacy).encode()})
+            expect(page.locator('#status')).to_have_text('Project loaded');expect(page.locator('#trackCount')).to_have_text('1 / 8 tracks')
+            def save_project():
+                with page.expect_download() as d: page.locator('#save').click()
+                return json.loads(pathlib.Path(d.value.path()).read_bytes())
+            page.locator('#up').click();assert [n['pitch'] for n in save_project()['tracks'][0]['notes']]==[69,72,76]
+            page.locator('#undo').click();assert save_project()['tracks'][0]['notes']==legacy['notes']
+            page.locator('#harmony').click();expect(page.locator('#trackCount')).to_have_text('2 / 8 tracks');expect(page.locator('#instrument')).to_have_value('40')
+            harmony_project=save_project();assert harmony_project['tracks'][0]['notes']==legacy['notes'] and len(harmony_project['tracks'][1]['notes'])==3
+            page.locator('#track').select_option('0');page.locator('#bass').click();expect(page.locator('#trackCount')).to_have_text('3 / 8 tracks');expect(page.locator('#instrument')).to_have_value('33')
+            combined=save_project();assert combined['tracks'][0]['notes']==legacy['notes'] and combined['tracks'][1]['notes']==harmony_project['tracks'][1]['notes']
+            with page.expect_download() as d: page.locator('#export').click()
+            midi=pathlib.Path(d.value.path()).read_bytes();assert midi[8:12]==bytes([0,1,0,4]) and bytes([0xc0,0]) in midi and bytes([0xc1,40]) in midi and bytes([0xc2,33]) in midi
+            with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
+            mixed=pathlib.Path(d.value.path()).read_bytes()
+            assert mixed[:4]==b'RIFF' and len(mixed)>10000
+            page.locator('#mute').check();with_mute=save_project();assert with_mute['tracks'][2]['muted']
+            with page.expect_download(timeout=15000) as d: page.locator('#wav').click()
+            assert pathlib.Path(d.value.path()).read_bytes()!=mixed
+            with page.expect_download() as d: page.locator('#export').click()
+            assert pathlib.Path(d.value.path()).read_bytes()[11]==3
+            page.locator('#removeTrack').click();expect(page.locator('#trackCount')).to_have_text('2 / 8 tracks');page.locator('#undo').click();expect(page.locator('#trackCount')).to_have_text('3 / 8 tracks');expect(page.locator('#mute')).to_be_checked()
+            page.locator('#load').set_input_files({'name':'arrangement.json','mimeType':'application/json','buffer':json.dumps(combined).encode()});expect(page.locator('#status')).to_have_text('Project loaded');assert save_project()==combined
+            page.locator('#track').select_option('0');page.locator('#duplicate').click();expect(page.locator('#trackCount')).to_have_text('4 / 8 tracks');page.locator('#down').click();assert save_project()['tracks'][0]['notes']==legacy['notes']
+            page.locator('#addTrack').click();expect(page.locator('#count')).to_have_text('0 editable notes');expect(page.locator('#play')).to_be_enabled()
+            page.locator('#trackName').fill('Lead idea');page.locator('#trackName').press('Tab');assert save_project()['tracks'][-1]['name']=='Lead idea'
+            page.locator('#load').set_input_files({'name':'legacy.json','mimeType':'application/json','buffer':json.dumps(legacy).encode()});expect(page.locator('#status')).to_have_text('Project loaded')
+            page.locator('#root').select_option('1');page.locator('#scaleFix').click();assert [n['pitch'] for n in save_project()['tracks'][0]['notes']]==[56,60,63]
+            page.locator('#undo').click();assert save_project()['tracks'][0]['notes']==legacy['notes'];page.locator('#mute').check();expect(page.locator('#play')).to_be_disabled();expect(page.locator('#wav')).to_be_disabled();page.locator('#undo').click();expect(page.locator('#play')).to_be_enabled()
+            print('PASS: legacy migration, transpose undo, harmony and bass tracks, multitrack MIDI, mute, removal undo, save/reopen, duplicate isolation')
+
             page.locator('#upload').set_input_files({'name':'silent.wav','mimeType':'audio/wav','buffer':audio([0])});expect(page.locator('#status')).to_contain_text('No clear pitches detected');expect(page.locator('#count')).to_have_text('3 editable notes')
             page.locator('#record').click();expect(page.locator('#record')).to_have_text('Stop recording');page.wait_for_timeout(700);page.locator('#record').click();expect(page.locator('#record')).to_have_text('Record microphone');expect(page.locator('#record')).to_be_enabled(timeout=15000)
             print('PASS: silent recording handling and simulated microphone lifecycle')

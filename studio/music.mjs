@@ -79,20 +79,24 @@ export function hitNote(notes,pitch,beat) {
   for (let i=notes.length-1;i>=0;i--) if (notes[i].pitch===pitch && beat>=notes[i].start && beat<notes[i].start+notes[i].duration) return i;
   return -1;
 }
-export function midiFile(notes,bpm=120,program=0) {
-  validateProject({version:1,bpm,instrument:program,notes});
+export function midiTrackData(notes,program=0,channel=0,bpm=null) {
+  validateProject({version:1,bpm:bpm??120,instrument:program,notes});
+  if(!Number.isInteger(channel)||channel<0||channel>15)throw Error('Invalid MIDI channel');
   const events=[];
   // A single MIDI channel cannot distinguish overlapping instances of one pitch.
   // Merge overlapping same-pitch intervals, but retain adjacent retriggers.
   const sorted=notes.map(n=>({pitch:n.pitch,start:Math.round(n.start*480),end:Math.round(n.start*480)+Math.max(1,Math.round(n.duration*480)),velocity:Math.max(1,Math.round(n.velocity*127))})).sort((a,b)=>a.pitch-b.pitch||a.start-b.start);
   const merged=[];
   for (const n of sorted) {const last=merged.at(-1);if(last&&last.pitch===n.pitch&&n.start<last.end){last.end=Math.max(last.end,n.end);last.velocity=Math.max(last.velocity,n.velocity)}else merged.push(n)}
-  for (const n of merged) events.push([n.start,0x90,n.pitch,n.velocity],[n.end,0x80,n.pitch,0]);
+  for (const n of merged) events.push([n.start,0x90|channel,n.pitch,n.velocity],[n.end,0x80|channel,n.pitch,0]);
   events.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-  const tempo=Math.round(60000000/bpm),track=[0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255,0,192,program];let last=0;
+  const track=[];if(bpm!==null){const tempo=Math.round(60000000/bpm);track.push(0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255)}track.push(0,192|channel,program);let last=0;
   function vlq(x){const a=[x&127];while((x>>=7)>0)a.unshift((x&127)|128);return a}
   for(const [t,...data] of events){track.push(...vlq(t-last),...data);last=t}track.push(0,255,47,0);
-  const l=track.length;return Uint8Array.from([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,l>>>24,l>>>16&255,l>>>8&255,l&255,...track]);
+  return track;
+}
+export function midiFile(notes,bpm=120,program=0){
+  const track=midiTrackData(notes,program,0,bpm),l=track.length;return Uint8Array.from([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,l>>>24,l>>>16&255,l>>>8&255,l&255,...track]);
 }
 export function wavFile(channels,rate) {
   if (!Array.isArray(channels)||channels.length<1||channels.length>2||!Number.isInteger(rate)||rate<8000||rate>192000||!channels[0]?.length||!channels.every(c=>c.length===channels[0].length)) throw new Error('Invalid WAV audio');
