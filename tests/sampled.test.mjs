@@ -30,3 +30,11 @@ test('native sampled flute source pitch shift and stretch preserve intended note
  const p=project(73);p.tracks[0].notes=[note(69,0,4)];const raw=await sampledEngine({soundfont:font}).render(prepareRender(p)),before=Buffer.from(raw),frames=(raw.length-44)/4;const channels=[0,1].map(c=>Float32Array.from({length:frames},(_,i)=>raw.readInt16LE(44+i*4+c*2)/32768));
  const result=editSource(channels,{start:.25,end:1.75,timeScale:1.25,semitones:5,fadeIn:.02,fadeOut:.02});const b=Buffer.from(result.wav);assert.equal(result.duration,Math.round(1.5*1.25*44100)/44100);checkWav(b,result.duration);const pitch=detectPitch(Float32Array.from({length:Math.round(.045*44100)},(_,i)=>b.readInt16LE(44+(i+44100)*4)/32768),44100);assert.equal(pitch,74);assert.deepEqual(raw,before);
 });
+
+test('actual sampled performance edits reach MIDI and processed stereo mix', {skip:!font}, async()=>{
+ const {applyPerformance}=await import('../studio/performance.mjs');const {renderMix}=await import('../studio/mix-render.mjs');
+ const p={version:3,bpm:120,active:0,tracks:[makeTrack('Piano',0,[note(60,0,.25),note(64,.5,.25),note(67,1,.25),note(72,1.5,.25)])]};const before=structuredClone(p),engine=sampledEngine({soundfont:font});
+ const options={settings:{compression:4,delay:.1,fade:.02},renderRaw:project=>engine.render(prepareRender(project)),processAudio:async data=>({wav:masterWav(data.bytes,data.settings)})};
+ const original=Buffer.from(await renderMix(p,options));const edited={...p,tracks:[{...p.tracks[0],notes:applyPerformance(p.tracks[0].notes,{operation:'crescendo',depth:60})}]};
+ const performed=Buffer.from(await renderMix(edited,options));assert.notEqual(checkWav(original,1.875),checkWav(performed,1.875));assert.deepEqual(p,before);assert.deepEqual(performed,Buffer.from(await renderMix(edited,options)));
+});

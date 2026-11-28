@@ -1,5 +1,5 @@
 """Cross-browser basic workflow and optional real separation smoke test."""
-import io, json, os, pathlib, subprocess, time, urllib.request, wave
+import io, json, os, pathlib, re, subprocess, time, urllib.request, wave
 from playwright.sync_api import sync_playwright, expect
 from browser import audio
 ROOT=pathlib.Path(__file__).resolve().parent.parent
@@ -19,6 +19,23 @@ def run():
             page.locator('#upload').set_input_files({'name':'tones.wav','mimeType':'audio/wav','buffer':source})
             try: expect(page.locator('#count')).to_have_text('3 editable notes',timeout=30000)
             except AssertionError as exc: raise AssertionError('Audio import status: '+page.locator('#status').inner_text()+'; errors: '+repr(errors)) from exc
+            # Performance tools change editable note data, not the source recording.
+            with page.expect_download() as d: page.locator('#save').click()
+            original_project=json.loads(pathlib.Path(d.value.path()).read_text())
+            page.locator('.performanceTools summary').click();page.locator('#performanceMode').select_option('staccato');page.locator('#staccatoLength').fill('50');page.locator('#applyPerformance').click()
+            expect(page.locator('#status')).to_contain_text('Performance applied')
+            with page.expect_download() as d: page.locator('#save').click()
+            shaped=json.loads(pathlib.Path(d.value.path()).read_text())
+            assert len(shaped['tracks'][0]['notes'])==3
+            for a,b in zip(original_project['tracks'][0]['notes'],shaped['tracks'][0]['notes']):
+                assert a['pitch']==b['pitch'] and a['start']==b['start'] and b['duration']==max(.0625,a['duration']*.5)
+            page.locator('#undo').click()
+            with page.expect_download() as d: page.locator('#save').click()
+            assert json.loads(pathlib.Path(d.value.path()).read_text())==original_project
+            page.locator('#redo').click()
+            with page.expect_download() as d: page.locator('#save').click()
+            assert json.loads(pathlib.Path(d.value.path()).read_text())==shaped
+            page.locator('#undo').click();page.locator('.performanceTools summary').click()
             # New source editor must leave original bytes and editable notes intact.
             page.locator('.sourceEditor summary').click();page.locator('#sourceInspect').click()
             expect(page.locator('#sourceWave')).to_be_visible(timeout=15000)
@@ -41,6 +58,16 @@ def run():
             expect(page.locator('#renderedAudio')).to_be_visible()
             with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
             with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and w.getframerate()==44100 and any(w.readframes(w.getnframes()))
+            # Audition must expose the exact processed snapshot through the download link.
+            exported=page.locator('#wavDownload').evaluate('async a => Array.from(new Uint8Array(await (await fetch(a.href)).arrayBuffer()))')
+            page.locator('#audition').click();expect(page.locator('#status')).to_contain_text(re.compile('Playing processed mix|Processed mix ready'),timeout=30000)
+            assert page.locator('#renderedAudio').get_attribute('src')==page.locator('#wavDownload').get_attribute('href')
+            auditioned=page.locator('#wavDownload').evaluate('async a => Array.from(new Uint8Array(await (await fetch(a.href)).arrayBuffer()))')
+            with wave.open(io.BytesIO(bytes(auditioned)),'rb') as w: assert w.getnframes()>0 and w.getnchannels()==2
+            # WebAudio rendering can differ by a sample across contexts; the same
+            # current Blob is always the one played and downloaded.
+            assert len(auditioned)==len(exported)
+            page.locator('#stop').click();assert page.locator('#renderedAudio').evaluate('a=>a.paused')
             page.locator('#resetEffects').click();expect(page.locator('#eqLow')).to_have_value('0');expect(page.locator('#compression')).to_have_value('1');page.locator('.exportEffects summary').click()
             if os.environ.get('RESONANCE_DEMUCS_PYTHON'):
                 expect(page.locator('#separationStatus')).to_contain_text('Local separation ready',timeout=150000)
