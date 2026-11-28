@@ -38,3 +38,12 @@ test('actual sampled performance edits reach MIDI and processed stereo mix', {sk
  const original=Buffer.from(await renderMix(p,options));const edited={...p,tracks:[{...p.tracks[0],notes:applyPerformance(p.tracks[0].notes,{operation:'crescendo',depth:60})}]};
  const performed=Buffer.from(await renderMix(edited,options));assert.notEqual(checkWav(original,1.875),checkWav(performed,1.875));assert.deepEqual(p,before);assert.deepEqual(performed,Buffer.from(await renderMix(edited,options)));
 });
+
+test('real sampled automation bends sustained flute, changes expression and pans during playback',{skip:!font},async()=>{
+  const engine=sampledEngine({soundfont:font}),p={version:4,bpm:120,active:0,tracks:[{...makeTrack('Flute',73,[note(69,0,8)]),automation:{pitch:[{beat:0,value:0},{beat:1,value:0},{beat:3,value:2}],expression:[{beat:0,value:1},{beat:4,value:1},{beat:5,value:.15}],pan:[{beat:0,value:-1},{beat:1,value:-1},{beat:3,value:1}]}}]};
+  const prepared=prepareRender(p),wav=await engine.render(prepared);checkWav(wav,prepared.seconds);
+  const pitchAt=sec=>detectPitch(Float32Array.from({length:Math.round(.045*44100)},(_,i)=>{const at=44+4*(Math.round(sec*44100)+i);return (wav.readInt16LE(at)+wav.readInt16LE(at+2))/65536}),44100);
+  assert.equal(pitchAt(.35),69);assert.equal(pitchAt(1.8),71);
+  const energy=(sec,duration)=>{let l=0,r=0;for(let i=Math.round(sec*44100);i<Math.round((sec+duration)*44100);i++){l+=wav.readInt16LE(44+i*4)**2;r+=wav.readInt16LE(46+i*4)**2}return [l,r]};
+  const left=energy(.2,.3),right=energy(1.7,.2),quiet=energy(2.9,.2);assert.ok(left[0]>left[1]*2,JSON.stringify(left));assert.ok(right[1]>right[0]*2,JSON.stringify(right));assert.ok(quiet[0]+quiet[1]<(right[0]+right[1])*.3,JSON.stringify({right,quiet}));
+});

@@ -15,7 +15,7 @@ Requires Node.js 20 or newer. The basic preview engine has no package dependenci
 ```sh
 npm run doctor
 npm run qa
-npm start
+npm run start:local
 ```
 
 The offline doctor checks the installed Node version, loopback binding, memory/CPU information, configured Python modules, local SoundFont and expected Demucs checkpoint filename. It does not download packages or weights, contact external services, expose tokens, or claim model inference works. Optional engine configuration is not proof of readiness; the runtime must perform its own checks.
@@ -141,3 +141,22 @@ The Python bridge and cache tests use explicit non-model fixtures. Local browser
 Open **Performance tools** above the arrangement timeline. Choose an operation and apply it to the active track; Undo/Redo restores the preceding note data. Humanize applies bounded, seeded timing and velocity changes, preserving chord onsets and protecting consecutive same-pitch retriggers. Swing delays straight-grid eighth or sixteenth offbeats (dense/retrigger constraints can limit the requested amount). Soft quantize moves starts partially toward the current snap grid without changing lengths. Staccato shortens durations; legato fills short gaps (up to half a beat) only in a non-overlapping melodic track. Crescendo, decrescendo and beat accents shape velocities relative to the existing performance. All operations are ordinary editable notes and survive full-session save/reopen and standard MIDI export at MIDI tick/velocity precision. They are not continuous pitch-bend curves, automatic voice separation, or live control automation. They never edit the original recording. Settings are per-operation controls, not saved automation. Use a duplicate track for a non-destructive A/B comparison.
 
 **Play** remains the direct basic or sampled preview without export effects. **Play processed mix** renders with the same shared mastering path as Render mix WAV, then tries to play the exact downloadable audio snapshot. If the browser disallows autoplay, use the visible rendered-audio player. Stop pauses the rendered mix and cancels pending processing. Settings are applied to a captured project snapshot; a changed composition/effect setting requires a new render. Rendered mix and stem length limits remain 120 seconds of notes plus the renderer's tail. Effects are not live, sample tails are not extended, and no cloud compute is required.
+
+
+## v0.9.0-alpha.7: expressive curves, live audition and local launcher
+
+Use **Track automation** to draw a lane with numeric points and its curve preview. Choose pitch (±2 semitones), expression (0–1, multiplied by static track volume), or absolute stereo pan (−1 to +1). Add/replace points, select and delete points, clear the lane, or insert a short pitch scoop at the selected note. The line interpolates between points and holds the last value. Points are limited to 128 per lane, stored at 480 ticks per beat. Pitch is channel-wide, so simultaneous notes bend together; drums support expression and pan only. Moving an entire track moves the curve; note-only edits leave its absolute timeline unchanged. Duplicate copies track mixer and automation. Undo/redo, JSON, full sessions and opted-in notes-only recovery retain the exact curves. Projects with curves use version 4; old versions 1–3 still load. Use the current build to open version 4. MIDI export encodes explicit bend range RPN, pitch-wheel, expression CC11 and pan CC10 messages, approximating continuous curves at 1/8 and 1/4 beat plus control points. MIDI re-import still warns about unsupported automation; keep the native project/session for editable round trips.
+
+The **Expressive melody / humming (experimental)** transcription mode estimates fractional pitch from the same fast monophonic detector, preserves its exact discrete notes, and optionally creates a bounded pitch-bend lane. It is DSP, not a new trained model. It rejects unreliable or overly complex curves rather than fabricate them. New successful transcription replaces the active track's old pitch-bend lane (Undo restores it) but keeps its expression and pan. Use neural mode for chords. Real human voice and long expressive music are not yet quality-validated.
+
+Enable **Apply live effects on Play** in the export effects panel before playback. The browser applies EQ, high-pass, dynamics compression, stereo delay and deterministic room convolution. Changing supported controls updates the active graph with short smoothing ramps. The graph disconnects on Stop and after a bounded release tail. Peak normalization and edge fades are offline only; the live graph has conservative input gain and a safety compressor, not a guaranteed hard limiter. The processed mix audition still uses the exact WAV export path, not the approximate live graph. Effects controls are session UI settings, not saved project presets.
+
+The new offline launcher discovers only already-installed, known local components. It does not install packages, download weights, request accounts, call remote services or open a browser automatically. Existing explicit settings override discovery. The default is loopback-only. From the extracted source folder: 
+
+```sh
+npm run start:local
+npm run start:local -- --diagnose
+npm run start:local -- --port=8766 --no-auto-font
+```
+
+Optional flags `--soundfont=/path/to/file.sf2`, `--python=/path/to/python`, `--ml-python=/path/to/python`, `--demucs-python=/path/to/python` configure existing local files. Quote an entire flag if the path contains spaces. The launcher discovers the project's existing `.venv-pitch` (Linux) and `.venv-demucs` environments and common Linux SoundFont paths. It never treats a discovered runtime as verified inference. Native model setup, licensing, physical devices, Windows/macOS launch and actual ACE-Step generation remain release gates.

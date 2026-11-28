@@ -36,6 +36,29 @@ def run():
             with page.expect_download() as d: page.locator('#save').click()
             assert json.loads(pathlib.Path(d.value.path()).read_text())==shaped
             page.locator('#undo').click();page.locator('.performanceTools summary').click()
+            # Track automation is a versioned editable curve, not a change to note pitches.
+            page.locator('.automationTools summary').click();page.locator('#automationLane').select_option('pitch')
+            page.locator('#automationBeat').fill('0');page.locator('#automationValue').fill('-1');page.locator('#automationAdd').click()
+            page.locator('#automationBeat').fill('1');page.locator('#automationValue').fill('1');page.locator('#automationAdd').click()
+            expect(page.locator('#automationGraph circle')).to_have_count(2)
+            with page.expect_download() as d: page.locator('#save').click()
+            automated=json.loads(pathlib.Path(d.value.path()).read_text());assert automated['version']==4 and automated['tracks'][0]['notes']==original_project['tracks'][0]['notes']
+            assert automated['tracks'][0]['automation']['pitch']==[{'beat':0,'value':-1},{'beat':1,'value':1}]
+            with page.expect_download() as d: page.locator('#saveSession').click()
+            automation_session=pathlib.Path(d.value.path()).read_bytes();assert automation_session.endswith(source)
+            page.locator('#undo').click();expect(page.locator('#automationGraph circle')).to_have_count(1)
+            page.locator('#redo').click();expect(page.locator('#automationGraph circle')).to_have_count(2)
+            page.locator('#loadSession').set_input_files({'name':'automation.resonance','mimeType':'application/octet-stream','buffer':automation_session})
+            expect(page.locator('#status')).to_have_text('Full session loaded');expect(page.locator('#automationGraph circle')).to_have_count(2)
+            page.locator('#automationClear').click();expect(page.locator('#automationGraph circle')).to_have_count(0);page.locator('.automationTools summary').click()
+            # Expressive transcription uses actual fractional pitch estimates in the worker.
+            detuned=audio([440*2**(.3/12)],1.0,.2)
+            page.locator('#transcriptionEngine').select_option('expressive');page.locator('#upload').set_input_files({'name':'detuned.wav','mimeType':'audio/wav','buffer':detuned})
+            expect(page.locator('#status')).to_contain_text('approximate pitch points',timeout=30000);expect(page.locator('#count')).to_have_text('1 editable notes')
+            with page.expect_download() as d: page.locator('#save').click()
+            expressed=json.loads(pathlib.Path(d.value.path()).read_text());assert expressed['version']==4 and expressed['tracks'][0]['notes'][0]['pitch']==69
+            assert any(.2<q['value']<.4 for q in expressed['tracks'][0]['automation']['pitch'])
+            page.locator('#undo').click();page.locator('#transcriptionEngine').select_option('fast');expect(page.locator('#count')).to_have_text('3 editable notes')
             # New source editor must leave original bytes and editable notes intact.
             page.locator('.sourceEditor summary').click();page.locator('#sourceInspect').click()
             expect(page.locator('#sourceWave')).to_be_visible(timeout=15000)
@@ -54,6 +77,10 @@ def run():
             with page.expect_download() as d: page.locator('#export').click()
             assert pathlib.Path(d.value.path()).read_bytes()[:4]==b'MThd'
             page.locator('.exportEffects summary').click();page.locator('#eqLow').fill('3');page.locator('#eqMid').fill('-2');page.locator('#compression').select_option('4');page.locator('#delayMix').fill('15');page.locator('#reverbMix').fill('20')
+            # Exercise real Web Audio nodes (not only the structural Node fixture).
+            live=page.evaluate("""async()=>{const {createLiveEffects}=await import('/live-effects.mjs');const c=new OfflineAudioContext(2,44100,44100),g=createLiveEffects(c,{delay:.35,delayMs:250,reverb:.2,compression:2,lowDb:3}),b=c.createBuffer(2,4410,44100);for(let ch=0;ch<2;ch++){const x=b.getChannelData(ch);for(let i=0;i<x.length;i++)x[i]=.25*Math.sin(2*Math.PI*440*i/44100)}const s=c.createBufferSource();s.buffer=b;s.connect(g.input);s.start();const output=await c.startRendering(),x=output.getChannelData(0);let tail=0;for(let i=11025;i<22050;i++)tail+=x[i]**2;g.close();return {finite:x.every(Number.isFinite),tail}}""")
+            assert live['finite'] and live['tail']>1e-5,live
+            page.locator('#liveEffects').check();page.locator('#play').click();expect(page.locator('#status')).to_contain_text('Playing with live effects');page.locator('#eqLow').fill('4');page.locator('#eqLow').blur();page.locator('#stop').click();page.locator('#liveEffects').uncheck()
             page.locator('#fade').select_option('0.02');page.locator('#wav').click();expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
             expect(page.locator('#renderedAudio')).to_be_visible()
             with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()

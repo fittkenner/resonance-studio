@@ -1,15 +1,16 @@
 {
   "name": "resonance-studio",
-  "version": "0.9.0-alpha.6",
+  "version": "0.9.0-alpha.7",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check studio/app.mjs && node --check studio/transcribe-worker.mjs && node --check studio/arrangement.mjs && node --check studio/music.mjs && node --check server.mjs && node --check studio/instruments.mjs && node --check backend/sampled.mjs && node --check backend/pitch.mjs && node --check studio/session.mjs && node --check studio/midi-import.mjs && node --check studio/mastering.mjs && node --check backend/preview.mjs && node --check backend/generation.mjs && node --check backend/separation.mjs && node --check studio/stems.mjs && node --check backend/generation-wav.mjs && node --check backend/pitch-worker.mjs && node --check studio/composer.mjs && node --check studio/recovery.mjs && node --check tools/local-doctor.mjs && node --check studio/audio-edit.mjs && node --check studio/audio-job.mjs && node --check studio/audio-worker.mjs && node --check studio/time-pitch.mjs && node --check tools/audio-stress.mjs && node --check studio/performance.mjs && node --check studio/mix-render.mjs",
+    "check": "node --check studio/app.mjs && node --check studio/transcribe-worker.mjs && node --check studio/arrangement.mjs && node --check studio/music.mjs && node --check server.mjs && node --check studio/instruments.mjs && node --check backend/sampled.mjs && node --check backend/pitch.mjs && node --check studio/session.mjs && node --check studio/midi-import.mjs && node --check studio/mastering.mjs && node --check backend/preview.mjs && node --check backend/generation.mjs && node --check backend/separation.mjs && node --check studio/stems.mjs && node --check backend/generation-wav.mjs && node --check backend/pitch-worker.mjs && node --check studio/composer.mjs && node --check studio/recovery.mjs && node --check tools/local-doctor.mjs && node --check studio/audio-edit.mjs && node --check studio/audio-job.mjs && node --check studio/audio-worker.mjs && node --check studio/time-pitch.mjs && node --check tools/audio-stress.mjs && node --check studio/performance.mjs && node --check studio/mix-render.mjs && node --check studio/automation.mjs && node --check studio/live-effects.mjs && node --check studio/expressive-transcription.mjs && node --check tools/local-launch.mjs",
     "start": "node server.mjs",
     "qa": "npm run check && npm test",
     "doctor": "node tools/local-doctor.mjs",
-    "qa:audio": "node tools/audio-stress.mjs"
+    "qa:audio": "node tools/audio-stress.mjs",
+    "start:local": "node tools/local-launch.mjs"
   },
   "engines": {
     "node": ">=20"

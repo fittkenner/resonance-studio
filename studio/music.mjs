@@ -1,3 +1,4 @@
+import {automationMidiEvents,validateAutomation} from './automation.mjs';
 import {GM_PROGRAMS} from './instruments.mjs';
 export const LIMITS = Object.freeze({maxNotes: 4000, maxStart: 256, maxDuration: 64, minDuration: 1/16});
 export const PROGRAMS = GM_PROGRAMS;
@@ -16,7 +17,7 @@ export function validateProject(p) {
   return {version: 1, bpm: p.bpm, instrument: p.instrument,
     notes: p.notes.map(({pitch,start,duration,velocity}) => ({pitch,start,duration,velocity}))};
 }
-export function detectPitch(frame, rate) {
+export function estimatePitch(frame, rate) {
   if (!finite(rate) || rate < 4000 || frame.length < 32) return null;
   const n = frame.length;
   let mean = 0;
@@ -44,9 +45,10 @@ export function detectPitch(frame, rate) {
   const a=scores[lag-1], b=scores[lag], c=scores[lag+1];
   const denom=a-2*b+c;
   const offset=denom ? Math.max(-.5,Math.min(.5,.5*(a-c)/denom)) : 0;
-  const pitch=Math.round(frequencyToMidi(rate/(lag+offset)));
-  return pitch>=0 && pitch<=127 ? pitch : null;
+  const pitch=frequencyToMidi(rate/(lag+offset)),nearest=Math.round(pitch);
+  return nearest>=0 && nearest<=127 ? pitch : null;
 }
+export function detectPitch(frame,rate){const pitch=estimatePitch(frame,rate);return pitch===null?null:Math.round(pitch)}
 // Suppress short, adjacent-pitch excursions within a continuous voiced phrase.
 // A genuine sustained pitch change (three 30 ms frames) remains distinct.
 // Never bridge an unvoiced interval; separated repeated notes must survive.
@@ -74,11 +76,14 @@ function stabilizeVibrato(frames) {
   }
   return out;
 }
-export function transcribe(samples,rate,bpm=120) {
+function pitchAnalysis(samples,rate,bpm) {
   if (!finite(bpm) || bpm<40 || bpm>240 || !finite(rate) || rate<4000) throw new Error('Invalid transcription settings');
-  const hop=Math.round(rate*.03), size=Math.round(rate*.045), notes=[];
-  const frames=[];
-  for (let i=0;i+size<=samples.length;i+=hop) frames.push(detectPitch(samples.subarray(i,i+size),rate));
+  const hop=Math.round(rate*.03), size=Math.round(rate*.045), estimates=[];
+  for(let i=0;i+size<=samples.length;i+=hop)estimates.push(estimatePitch(samples.subarray(i,i+size),rate));
+  return {hop,size,estimates};
+}
+function notesFromAnalysis(samples,rate,bpm,{hop,estimates}){
+  const notes=[],frames=estimates.map(p=>p===null?null:Math.round(p));
   // Suppress isolated pitch glitches without bridging silence.
   const pitches=stabilizeVibrato(frames.map((p,i)=>p!==null && i>0 && i<frames.length-1 && frames[i-1]!==null && frames[i-1]===frames[i+1] ? frames[i-1] : p));
   let pitch=null,start=0;
@@ -97,6 +102,8 @@ export function transcribe(samples,rate,bpm=120) {
   finish(samples.length/rate);
   return notes;
 }
+export function transcribe(samples,rate,bpm=120){return notesFromAnalysis(samples,rate,bpm,pitchAnalysis(samples,rate,bpm))}
+export function transcribePitchFrames(samples,rate,bpm=120){const analysis=pitchAnalysis(samples,rate,bpm);return {notes:notesFromAnalysis(samples,rate,bpm,analysis),frames:analysis.estimates.map((pitch,i)=>({beat:(i*analysis.hop+analysis.size/2)/rate*bpm/60,pitch}))}}
 export function quantize(notes,step=.25) {
   if (!finite(step) || step<LIMITS.minDuration || step>4) throw new Error('Invalid quantize grid');
   return notes.map(n=>({...n,start:Math.min(LIMITS.maxStart,Math.round(n.start/step)*step),duration:Math.min(LIMITS.maxDuration,Math.max(step,Math.round(n.duration/step)*step))}));
@@ -122,8 +129,11 @@ export function midiTrackData(notes,program=0,channel=0,bpm=null,mix=null) {
   const merged=[];
   for (const n of sorted) {const last=merged.at(-1);if(last&&last.pitch===n.pitch&&n.start<last.end){last.end=Math.max(last.end,n.end);last.velocity=Math.max(last.velocity,n.velocity)}else merged.push(n)}
   for (const n of merged) events.push([n.start,0x90|channel,n.pitch,n.velocity],[n.end,0x80|channel,n.pitch,0]);
-  events.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-  const track=[];if(bpm!==null){const tempo=Math.round(60000000/bpm);track.push(0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255)}track.push(0,192|channel,program);if(mix){if(!finite(mix.volume)||mix.volume<0||mix.volume>1||!finite(mix.pan)||mix.pan< -1||mix.pan>1)throw Error('Invalid MIDI mixer');track.push(0,176|channel,7,Math.round(100*mix.volume),0,176|channel,10,Math.round((mix.pan+1)*63.5))}let last=0;
+  const automation=validateAutomation(mix?.automation,{percussion:!!mix?.percussion});
+  events.push(...automationMidiEvents(automation,channel,mix??{}));
+  const order=e=>(e[1]&0xf0)===0x80?0:(e[1]&0xf0)===0x90?2:1;
+  events.sort((a,b)=>a[0]-b[0]||order(a)-order(b)||a[1]-b[1]);
+  const track=[];if(bpm!==null){const tempo=Math.round(60000000/bpm);track.push(0,255,81,3,tempo>>16&255,tempo>>8&255,tempo&255)}track.push(0,192|channel,program);if(mix){if(!finite(mix.volume)||mix.volume<0||mix.volume>1||!finite(mix.pan)||mix.pan< -1||mix.pan>1)throw Error('Invalid MIDI mixer');track.push(0,176|channel,7,Math.round(100*mix.volume),0,176|channel,10,Math.round((mix.pan+1)*63.5))}if(automation.pitch){for(const [cc,value] of [[101,0],[100,0],[6,2],[38,0],[101,127],[100,127]])track.push(0,176|channel,cc,value)}let last=0;
   function vlq(x){const a=[x&127];while((x>>=7)>0)a.unshift((x&127)|128);return a}
   for(const [t,...data] of events){track.push(...vlq(t-last),...data);last=t}track.push(0,255,47,0);
   return track;
