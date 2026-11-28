@@ -1,0 +1,5 @@
+# Use CPython 3.10 on Linux. Native runtime and model are supplied by Basic Pitch.
+basic-pitch==0.4.0
+numpy==1.26.4
+librosa==0.10.2.post1
+tflite-runtime==2.14.0; platform_system == 'Linux'

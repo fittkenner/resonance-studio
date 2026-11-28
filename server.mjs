@@ -2,14 +2,32 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {prepareRender,sampledEngine} from './backend/sampled.mjs';
+import {prepareAudio,pitchEngine,loopbackRequest,readAudio} from './backend/pitch.mjs';
 const routes={'/':['studio/index.html','text/html; charset=utf-8'],'/app.mjs':['studio/app.mjs','text/javascript; charset=utf-8'],'/music.mjs':['studio/music.mjs','text/javascript; charset=utf-8'],'/arrangement.mjs':['studio/arrangement.mjs','text/javascript; charset=utf-8'],'/instruments.mjs':['studio/instruments.mjs','text/javascript; charset=utf-8'],'/transcribe-worker.mjs':['studio/transcribe-worker.mjs','text/javascript; charset=utf-8'],'/style.css':['studio/style.css','text/css; charset=utf-8']};
 const headers={'X-Content-Type-Options':'nosniff','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; worker-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'",'Referrer-Policy':'no-referrer','Permissions-Policy':'microphone=(self), camera=(), geolocation=()'};
 const MAX_BODY=1000000;
 function json(res,status,value){if(!res.destroyed&&!res.writableEnded){res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value))}}
 function readJson(req){return new Promise((resolve,reject)=>{let size=0,parts=[],failed=false;const tooLarge=()=>{failed=true;parts=[];reject(Object.assign(Error('Project too large'),{status:413}))};if(Number(req.headers['content-length'])>MAX_BODY){tooLarge();req.resume();return}req.on('data',chunk=>{if(failed)return;size+=chunk.length;if(size>MAX_BODY)tooLarge();else parts.push(chunk)});req.on('end',()=>{if(!failed)try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))}catch{reject(Object.assign(Error('Invalid JSON'),{status:400}))}});req.on('error',reject);req.on('aborted',()=>reject(Error('Request aborted')))})}
 export function createApp(options={}){
-  const engine=sampledEngine(options);let rendering=false;
+  const engine=sampledEngine(options),ml=options.pitchProvider??pitchEngine(options);let rendering=false,transcribing=false;
   const server=createServer(async(req,res)=>{
+    if(req.url==='/api/transcription'&&req.method==='GET')return json(res,200,{neural:loopbackRequest(req)&&await ml.available()});
+    if(req.url==='/api/transcribe'&&req.method==='POST'){
+      if(!loopbackRequest(req)){req.resume();return json(res,403,{error:'Neural transcription is restricted to the local studio'})}
+      if(req.headers['content-type']?.split(';')[0].trim()!=='audio/wav'){req.resume();return json(res,415,{error:'Expected audio/wav'})}
+      if(transcribing){req.resume();return json(res,429,{error:'A transcription is already running'})}
+      transcribing=true;const abort=new AbortController();res.on('close',()=>{if(!res.writableEnded)abort.abort()});
+      try{
+        let input;
+        try{input=prepareAudio(await readAudio(req),Number(req.headers['x-resonance-bpm']))}catch(e){return json(res,e.status||400,{error:e.message})}
+        if(abort.signal.aborted)return;
+        if(!await ml.available())return json(res,503,{error:'Neural transcription is not configured'})
+        if(abort.signal.aborted)return;
+        const notes=await ml.predict(input,abort.signal);
+        return json(res,200,{notes});
+      }catch{json(res,500,{error:'Neural transcription failed; original audio is retained'})}finally{transcribing=false}
+      return;
+    }
     if(req.url==='/api/instruments'&&req.method==='GET')return json(res,200,{sampled:await engine.available()});
     if(req.url==='/api/render'&&req.method==='POST'){
       if(req.headers['sec-fetch-site']==='cross-site'){req.resume();return json(res,403,{error:'Cross-site render requests are not allowed'})}

@@ -35,6 +35,13 @@ def run():
             else:
                 expect(page.locator('#engineStatus')).to_contain_text('Sampled engine unavailable',timeout=30000)
                 assert page.locator('#soundEngine option[value=sampled]').evaluate('(option) => option.disabled') is True
+            if os.environ.get('RESONANCE_ML_PYTHON'):
+                expect(page.locator('#transcriptionStatus')).to_contain_text('Neural engine ready',timeout=120000)
+                assert page.locator('#transcriptionEngine option[value=neural]').evaluate('(option) => option.disabled') is False
+            else:
+                expect(page.locator('#transcriptionStatus')).to_contain_text('Neural engine unavailable')
+                assert page.locator('#transcriptionEngine option[value=neural]').evaluate('(option) => option.disabled') is True
+            expect(page.locator('#transcriptionEngine')).to_have_value('fast')
             print('PASS: initial controls and 128-program instrument catalog')
             recording=audio([220,261.626,329.628])
             page.locator('#upload').set_input_files({'name':'melody.wav','mimeType':'audio/wav','buffer':recording})
@@ -115,6 +122,13 @@ def run():
             page.locator('#upload').set_input_files({'name':'silent.wav','mimeType':'audio/wav','buffer':audio([0])});expect(page.locator('#status')).to_contain_text('No clear pitches detected');expect(page.locator('#count')).to_have_text('3 editable notes')
             page.locator('#record').click();expect(page.locator('#record')).to_have_text('Stop recording');page.wait_for_timeout(700);page.locator('#record').click();expect(page.locator('#record')).to_have_text('Record microphone');expect(page.locator('#record')).to_be_enabled(timeout=15000)
             print('PASS: silent recording handling and simulated microphone lifecycle')
+            if os.environ.get('RESONANCE_ML_PYTHON'):
+                page.locator('#transcriptionEngine').select_option('neural')
+                page.locator('#upload').set_input_files({'name':'neural.wav','mimeType':'audio/wav','buffer':audio([261.626,329.628],.8,.4)})
+                expect(page.locator('#status')).to_contain_text('Review pitch and timing',timeout=150000)
+                neural=save_project()['tracks'][0]['notes']
+                assert {60,64}.issubset({n['pitch'] for n in neural}),neural
+                print('PASS: actual neural upload and editable output')
             assert not errors,errors
             print('PASS: no uncaught page errors')
             browser.close()

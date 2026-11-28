@@ -5,6 +5,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -33,3 +36,24 @@ jobs:
         env:
           CHROMIUM_PATH: ''
           RESONANCE_SOUNDFONT: /usr/share/sounds/sf2/TimGM6mb.sf2
+  neural:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r backend/requirements-pitch.txt
+      - run: python -m py_compile backend/transcribe_pitch.py
+      - name: Real neural inference tests
+        run: RESONANCE_TEST_ML_PYTHON=$(command -v python) node --test tests/pitch.test.mjs
+      - run: pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Neural browser regression
+        run: RESONANCE_ML_PYTHON=$(command -v python) python tests/browser.py
+        env:
+          CHROMIUM_PATH: ''

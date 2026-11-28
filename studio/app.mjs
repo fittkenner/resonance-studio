@@ -3,7 +3,7 @@ import {LIMITS,validateNote,quantize,wavFile,moveNote,hitNote} from './music.mjs
 import {MAX_TRACKS,makeTrack,validateArrangement,transpose,snapToScale,harmony,bassline,audibleTracks,arrangementMidi} from './arrangement.mjs';
 const $=id=>document.getElementById(id),roll=$('roll');
 let notes=[],history=[],selected=-1,ctx,voices=[],recorder,drag=null,busy=false,requesting=false,original=null,originalURL=null;
-let playToken=0,tracks=[makeTrack()],active=0,renderAbort=null,sampledAvailable=false;
+let playToken=0,tracks=[makeTrack()],active=0,renderAbort=null,sampledAvailable=false,neuralAvailable=false;
 for(let i=0;i<GM_FAMILIES.length;i++){
   const group=document.createElement('optgroup');group.label=GM_FAMILIES[i];
   for(let j=0;j<8;j++){const program=i*8+j;group.append(new Option(GM_NAMES[program],String(program)))}
@@ -18,6 +18,16 @@ async function checkSampled(){
   $('engineStatus').textContent=sampledAvailable?'Sampled engine ready. Choose it for stereo audio. It renders note data on the studio server; no original recording is sent.':'Sampled engine unavailable. Basic previews and MIDI export work; configure a GM SoundFont on the server.';
 }
 $('soundEngine').onchange=()=>{stop();status(soundEngine()==='sampled'?'Sampled instrument engine selected':'Basic synth preview selected')};
+async function checkNeural(){
+  try{const r=await fetch('/api/transcription',{cache:'no-store'});if(!r.ok)throw Error();neuralAvailable=(await r.json()).neural===true}catch{neuralAvailable=false}
+  $('transcriptionEngine').querySelector('[value="neural"]').disabled=!neuralAvailable;
+  $('transcriptionStatus').textContent=neuralAvailable?'Neural engine ready. Audio is sent to your local studio server only.':'Neural engine unavailable. Fast browser transcription remains available.';
+}
+async function neuralTranscribe(samples,bpm){
+  if(!neuralAvailable)throw Error('Neural engine is not configured');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),150000);
+  try{const r=await fetch('/api/transcribe',{method:'POST',headers:{'Content-Type':'audio/wav','X-Resonance-BPM':String(bpm)},body:wavFile([samples],16000),signal:controller.signal});const data=await r.json();if(!r.ok)throw Error(data.error||'Neural transcription failed');if(!Array.isArray(data.notes)||data.notes.length>LIMITS.maxNotes||!data.notes.every(validateNote))throw Error('Invalid neural note response');return data.notes}catch(e){if(e.name==='AbortError')throw Error('Neural transcription timed out; try fast melody mode');throw e}finally{clearTimeout(timer)}
+}
 const totalNotes=()=>tracks.reduce((sum,t,i)=>sum+(i===active?notes.length:t.notes.length),0);
 const captureLocked=()=>busy||requesting||recorder?.state==='recording';
 const canvas=document.createElement('canvas'),space=document.createElement('div');
@@ -30,7 +40,7 @@ function project(){syncActive();return {version:2,bpm:tempo(),active,tracks}}
 function checkpoint(){history.push(structuredClone(project()));if(history.length>50)history.shift()}
 function restore(p){const v=validateArrangement(p);tracks=v.tracks;active=v.active;notes=tracks[active].notes;$('bpm').value=v.bpm;$('instrument').value=tracks[active].instrument;selected=-1;render()}
 function selectTrack(i){syncActive();active=i;notes=tracks[i].notes;$('instrument').value=tracks[i].instrument;selected=-1;render();centerNotes()}
-function renderTracks(){syncActive();const sel=$('track');const labels=tracks.map((t,i)=>`${i+1}. ${t.name}${t.muted?' (muted)':''}`);if(sel.options.length!==labels.length||labels.some((x,i)=>sel.options[i]?.text!==x)){sel.replaceChildren(...labels.map((x,i)=>new Option(x,String(i))))}sel.value=String(active);if(document.activeElement!==$('trackName'))$('trackName').value=tracks[active].name;$('mute').checked=tracks[active].muted;const locked=captureLocked();for(const id of ['track','trackName','mute','instrument','root','mode','bpm','soundEngine'])$(id).disabled=!!locked;for(const id of ['addTrack','duplicate','harmony','bass'])$(id).disabled=!!locked||tracks.length>=MAX_TRACKS||(id!=='addTrack'&&!notes.length);$('removeTrack').disabled=!!locked||tracks.length===1;$('trackCount').textContent=tracks.length+' / '+MAX_TRACKS+' tracks';for(const id of ['scaleFix','up','down','quantize','clear'])$(id).disabled=!!locked||!notes.length;}
+function renderTracks(){syncActive();const sel=$('track');const labels=tracks.map((t,i)=>`${i+1}. ${t.name}${t.muted?' (muted)':''}`);if(sel.options.length!==labels.length||labels.some((x,i)=>sel.options[i]?.text!==x)){sel.replaceChildren(...labels.map((x,i)=>new Option(x,String(i))))}sel.value=String(active);if(document.activeElement!==$('trackName'))$('trackName').value=tracks[active].name;$('mute').checked=tracks[active].muted;const locked=captureLocked();for(const id of ['track','trackName','mute','instrument','root','mode','bpm','soundEngine','transcriptionEngine'])$(id).disabled=!!locked;for(const id of ['addTrack','duplicate','harmony','bass'])$(id).disabled=!!locked||tracks.length>=MAX_TRACKS||(id!=='addTrack'&&!notes.length);$('removeTrack').disabled=!!locked||tracks.length===1;$('trackCount').textContent=tracks.length+' / '+MAX_TRACKS+' tracks';for(const id of ['scaleFix','up','down','quantize','clear'])$(id).disabled=!!locked||!notes.length;}
 function draw(){
   const w=roll.clientWidth,h=roll.clientHeight,sx=roll.scrollLeft,sy=roll.scrollTop,dpr=Math.min(2,window.devicePixelRatio||1);
   canvas.style.width=w+'px';canvas.style.height=h+'px';canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));
@@ -106,8 +116,8 @@ function workerTranscribe(samples,rate,bpm){return new Promise((resolve,reject)=
 function setOriginal(blob,name){if(originalURL)URL.revokeObjectURL(originalURL);original={blob,name};originalURL=URL.createObjectURL(blob);$('source').src=originalURL;$('source').hidden=false;$('sourceSave').disabled=false}
 function setBusy(value){busy=value;$('upload').disabled=value;$('record').disabled=value;$('load').disabled=value;render()}
 async function importAudio(blob,name='recording.webm'){
-  if(busy)return;setBusy(true);stop();const bpm=tempo();
-  try{if(blob.size>50*1024*1024)throw Error('Audio exceeds 50 MB');status('Decoding audio...');const c=await audioContext(),a=await c.decodeAudioData(await blob.arrayBuffer());if(a.duration>60)throw Error('Use recordings up to 60 seconds');setOriginal(blob,name);const off=new OfflineAudioContext(1,Math.ceil(a.duration*16000),16000),source=off.createBufferSource();source.buffer=a;source.connect(off.destination);source.start();const data=await off.startRendering();status('Detecting melody...');const result=await workerTranscribe(data.getChannelData(0),16000,bpm);if(!result.length)throw Error('No clear pitches detected; original audio is retained.');if(totalNotes()-notes.length+result.length>LIMITS.maxNotes)throw Error('Project note limit reached; original audio is retained.');checkpoint();notes=result;$('bpm').value=bpm;selected=-1;render();centerNotes();status('Detected '+notes.length+' notes. Review pitch and timing.')}
+  if(busy)return;setBusy(true);stop();const bpm=tempo(),method=$('transcriptionEngine').value;
+  try{if(blob.size>50*1024*1024)throw Error('Audio exceeds 50 MB');status('Decoding audio...');const c=await audioContext(),a=await c.decodeAudioData(await blob.arrayBuffer());if(a.duration>60)throw Error('Use recordings up to 60 seconds');setOriginal(blob,name);const off=new OfflineAudioContext(1,Math.ceil(a.duration*16000),16000),source=off.createBufferSource();source.buffer=a;source.connect(off.destination);source.start();const data=await off.startRendering();status('Detecting melody...');const result=method==='neural'?await neuralTranscribe(data.getChannelData(0),bpm):await workerTranscribe(data.getChannelData(0),16000,bpm);if(!result.length)throw Error('No clear pitches detected; original audio is retained.');if(totalNotes()-notes.length+result.length>LIMITS.maxNotes)throw Error('Project note limit reached; original audio is retained.');checkpoint();notes=result;$('bpm').value=bpm;selected=-1;render();centerNotes();status('Detected '+notes.length+' notes. Review pitch and timing.')}
   catch(e){status(e.message)}finally{setBusy(false)}
 }
 $('upload').onchange=e=>{const f=e.target.files[0];if(f&&!requesting&&recorder?.state!=='recording')importAudio(f,f.name);e.target.value=''};
@@ -127,4 +137,4 @@ $('wav').onclick=async()=>{
 };
 $('save').onclick=()=>{try{download(JSON.stringify(validateArrangement(project())),'application/json','resonance.json')}catch(e){status(e.message)}};
 $('load').onchange=async e=>{if(captureLocked()){e.target.value='';return}const file=e.target.files[0];if(!file)return;setBusy(true);stop();try{if(file.size>1000000)throw Error('Project too large');const p=validateArrangement(JSON.parse(await file.text()));checkpoint();restore(p);centerNotes();status('Project loaded')}catch(err){status(err.message)}finally{e.target.value='';setBusy(false)}};
-render();centerNotes();checkSampled();
+render();centerNotes();checkSampled();checkNeural();
