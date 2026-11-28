@@ -1,5 +1,7 @@
-import io, json, math, struct, wave, tempfile, pathlib, subprocess, time, urllib.request, os
-from playwright.sync_api import sync_playwright, expect
+import io, json, math, struct, wave, tempfile, pathlib, subprocess, time, urllib.request, os, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
+import base64
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 PORT=18765
 
@@ -14,6 +16,29 @@ def audio(pitches, duration=.4, rest=.2):
 
 def run():
     env={**os.environ,'PORT':str(PORT)}
+    # Deliberately synthetic protocol fixture, not a real generation model.
+    ace=None
+    if os.environ.get('RESONANCE_TEST_ACE')=='1':
+        fixture=audio([440],.2,.1)
+        class Fixture(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def reply(self,data,kind='application/json'):
+                self.send_response(200);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+            def do_POST(self):
+                payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                if self.path=='/release_task':
+                    assert payload['prompt']=='Protocol fixture' and payload['audio_format']=='wav'
+                    data={'task_id':'browser-fixture'}
+                elif self.path=='/query_result':
+                    assert payload['task_id_list']==['browser-fixture']
+                    data=[{'task_id':'browser-fixture','status':1,'result':json.dumps([{'file':'/v1/audio?path=test.wav'}])}]
+                else: self.send_error(404);return
+                self.reply(json.dumps({'code':200,'error':None,'data':data}).encode())
+            def do_GET(self):
+                if self.path!='/v1/audio?path=test.wav':self.send_error(404);return
+                self.reply(fixture,'audio/wav')
+        ace=ThreadingHTTPServer(('127.0.0.1',0),Fixture);threading.Thread(target=ace.serve_forever,daemon=True).start()
+        env['RESONANCE_ACE_URL']='http://127.0.0.1:'+str(ace.server_address[1])
     server=subprocess.Popen(['node','server.mjs'],cwd=ROOT,env=env)
     try:
         for _ in range(50):
@@ -43,6 +68,21 @@ def run():
                 assert page.locator('#transcriptionEngine option[value=neural]').evaluate('(option) => option.disabled') is True
             expect(page.locator('#transcriptionEngine')).to_have_value('fast')
             print('PASS: initial controls and 128-program instrument catalog')
+            def save_rendered():
+                # Validate the actual Blob and save it using the browser, not a fake download.
+                link=page.locator('#wavDownload');expect(link).to_be_visible()
+                encoded=link.evaluate('async a => {const b = new Uint8Array(await (await fetch(a.href)).arrayBuffer());let s = "";for (let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)}')
+                expected=base64.b64decode(encoded)
+                assert expected[:4]==b'RIFF' and len(expected)>44
+                for attempt in range(2):
+                    try:
+                        with page.expect_download(timeout=15000) as event: link.click()
+                        actual=pathlib.Path(event.value.path()).read_bytes();assert actual==expected
+                        return event.value
+                    except PlaywrightTimeout:
+                        print('WARN: Chromium did not deliver the download event; retrying the same persistent link',flush=True)
+                raise AssertionError('WAV download event missing after two real clicks; rendered Blob remains readable')
+
             recording=audio([220,261.626,329.628])
             page.locator('#upload').set_input_files({'name':'melody.wav','mimeType':'audio/wav','buffer':recording})
             expect(page.locator('#status')).to_contain_text('Detected 3 notes',timeout=15000)
@@ -84,8 +124,8 @@ def run():
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[:4]==b'MThd' and bytes([0xc0,40]) in midi
             page.locator('#wav').click()
             expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
-            with wave.open(str(d.value.path()),'rb') as w:
+            rendered=save_rendered()
+            with wave.open(str(rendered.path()),'rb') as w:
                 assert w.getframerate()==44100 and w.getnchannels()==2 and w.getnframes()>10000
                 frames=w.readframes(w.getnframes());assert any(frames)
             print('PASS: preview playback, instrument selection, MIDI and rendered WAV exports')
@@ -96,8 +136,8 @@ def run():
                 page.locator('#stop').click();expect(page.locator('#status')).to_have_text('Playback stopped')
                 page.locator('#wav').click()
                 expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-                with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
-                with wave.open(str(d.value.path()),'rb') as w:
+                rendered=save_rendered()
+                with wave.open(str(rendered.path()),'rb') as w:
                     assert w.getframerate()==44100 and w.getnchannels()==2 and w.getsampwidth()==2
                     frames=w.readframes(w.getnframes());assert any(frames)
                 expect(page.locator('#status')).to_have_text('WAV ready to save')
@@ -124,14 +164,14 @@ def run():
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[8:12]==bytes([0,1,0,4]) and bytes([0xc0,0]) in midi and bytes([0xc1,40]) in midi and bytes([0xc2,33]) in midi
             page.locator('#wav').click()
             expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
-            mixed=pathlib.Path(d.value.path()).read_bytes()
+            rendered=save_rendered()
+            mixed=pathlib.Path(rendered.path()).read_bytes()
             assert mixed[:4]==b'RIFF' and len(mixed)>10000
             page.locator('#mute').check();with_mute=save_project();assert with_mute['tracks'][2]['muted']
             page.locator('#wav').click()
             expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
-            assert pathlib.Path(d.value.path()).read_bytes()!=mixed
+            rendered=save_rendered()
+            assert pathlib.Path(rendered.path()).read_bytes()!=mixed
             with page.expect_download() as d: page.locator('#export').click()
             assert pathlib.Path(d.value.path()).read_bytes()[11]==3
             page.locator('#removeTrack').click();expect(page.locator('#trackCount')).to_have_text('2 / 8 tracks');page.locator('#undo').click();expect(page.locator('#trackCount')).to_have_text('3 / 8 tracks');expect(page.locator('#mute')).to_be_checked()
@@ -148,20 +188,20 @@ def run():
             midi=pathlib.Path(d.value.path()).read_bytes();assert midi[11]==2 and bytes([0xb0,7,50]) in midi and bytes([0xb0,10,0]) in midi
             page.locator('#wav').click()
             expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
-            with wave.open(str(d.value.path()),'rb') as w:
+            rendered=save_rendered()
+            with wave.open(str(rendered.path()),'rb') as w:
                 raw=w.readframes(w.getnframes());assert w.getnchannels()==2
             samples=struct.unpack('<'+'h'*(len(raw)//2),raw);left=sum(x*x for x in samples[::2]);right=sum(x*x for x in samples[1::2]);assert left>0 and left>right*5,(left,right)
             # Save link is persistent; the same rendered bytes can be downloaded again.
-            solo_bytes=pathlib.Path(d.value.path()).read_bytes()
-            with page.expect_download() as again: page.locator('#wavDownload').click()
-            assert pathlib.Path(again.value.path()).read_bytes()==solo_bytes
+            solo_bytes=pathlib.Path(rendered.path()).read_bytes()
+            again=save_rendered()
+            assert pathlib.Path(again.path()).read_bytes()==solo_bytes
             # Stem isolation is explicit, and WAV-only processing leaves the project intact.
             page.locator('#normalize').check();page.locator('#fade').select_option('0.02');page.locator('#lowCut').check()
             page.locator('#stem').click();expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-            with page.expect_download() as stem: page.locator('#wavDownload').click()
-            assert stem.value.suggested_filename=='resonance-track.wav'
-            with wave.open(str(stem.value.path()),'rb') as w: raw=w.readframes(w.getnframes());assert w.getnchannels()==2
+            stem=save_rendered()
+            assert stem.suggested_filename=='resonance-track.wav'
+            with wave.open(str(stem.path()),'rb') as w: raw=w.readframes(w.getnframes());assert w.getnchannels()==2
             assert raw[:4]==b'\0'*4 and raw[-4:]==b'\0'*4 and any(raw)
             assert save_project()==mix_project
             page.locator('#normalize').uncheck();page.locator('#fade').select_option('0');page.locator('#lowCut').uncheck()
@@ -186,14 +226,14 @@ def run():
             midi=pathlib.Path(d.value.path()).read_bytes();assert bytes([0x99,36]) in midi and bytes([0x99,38]) in midi
             page.locator('#wav').click()
             expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-            with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
-            with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
+            rendered=save_rendered()
+            with wave.open(str(rendered.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
             if os.environ.get('RESONANCE_SOUNDFONT'):
                 page.locator('#soundEngine').select_option('sampled')
                 page.locator('#wav').click()
                 expect(page.locator('#status')).to_have_text('WAV ready to save',timeout=30000)
-                with page.expect_download(timeout=30000) as d: page.locator('#wavDownload').click()
-                with wave.open(str(d.value.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
+                rendered=save_rendered()
+                with wave.open(str(rendered.path()),'rb') as w: assert w.getnchannels()==2 and any(w.readframes(w.getnframes()))
                 page.locator('#soundEngine').select_option('basic')
             page.locator('#loadMidi').set_input_files({'name':'export.mid','mimeType':'audio/midi','buffer':midi});expect(page.locator('#status')).to_contain_text('MIDI imported.');imported=save_project();assert len(imported['tracks'])==2 and imported['tracks'][1]['percussion']
             for a,b in zip(percussion['tracks'],imported['tracks']):
@@ -212,9 +252,22 @@ def run():
                 neural=save_project()['tracks'][0]['notes']
                 assert {60,64}.issubset({n['pitch'] for n in neural}),neural
                 print('PASS: actual neural upload and editable output')
+            if ace:
+                expect(page.locator('#generationStatus')).to_contain_text('Local ACE-Step configured')
+                before=save_project();page.locator('#generationPrompt').fill('Protocol fixture');page.locator('#generateSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generation submitted');expect(page.locator('#generateSong')).to_be_disabled()
+                page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready');expect(page.locator('#generatedAudio')).to_be_visible()
+                with page.expect_download() as generated: page.locator('#generatedDownload').click()
+                assert pathlib.Path(generated.value.path()).read_bytes()==fixture
+                assert save_project()==before
+                page.reload();expect(page.locator('#generationStatus')).to_contain_text('A generated result is available');page.locator('#checkSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generated audio ready')
+                print('PASS: mocked local generation workflow, byte-exact result and reload recovery')
+            else:
+                expect(page.locator('#generationStatus')).to_contain_text('Local ACE-Step unavailable');expect(page.locator('#generateSong')).to_be_disabled()
+            expect(page.locator('#separationStatus')).to_contain_text('Local Demucs unavailable' if not os.environ.get('RESONANCE_DEMUCS_PYTHON') else 'Local separation ready',timeout=150000)
             assert not errors,errors
             print('PASS: no uncaught page errors')
             browser.close()
     finally:
         server.terminate();server.wait(timeout=5)
+        if ace: ace.shutdown();ace.server_close()
 if __name__=='__main__': run()

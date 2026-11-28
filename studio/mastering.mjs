@@ -17,7 +17,7 @@ export function masterWav(input,{normalize=false,fade=0,lowCut=false}={}){
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true),text=(i,n)=>String.fromCharCode(...bytes.subarray(i,i+n));
   if(text(0,4)!=='RIFF'||u32(4)!==bytes.length-8||text(8,4)!=='WAVE'||text(12,4)!=='fmt '||u32(16)!==16||u16(20)!==1||u16(22)!==2||u32(24)!==44100||u32(28)!==176400||u16(32)!==4||u16(34)!==16||text(36,4)!=='data'||u32(40)!==bytes.length-44)throw Error('Invalid stereo PCM WAV');
   if(!normalize&&!lowCut&&!fade)return bytes;
-  const frames=(bytes.length-44)/4,output=bytes.slice(),out=new DataView(output.buffer,output.byteOffset,output.byteLength),fadeFrames=Math.min(Math.round(fade*44100),Math.floor(frames/2));
+  const frames=(bytes.length-44)/4,output=new Uint8Array(bytes),out=new DataView(output.buffer,output.byteOffset,output.byteLength),fadeFrames=Math.min(Math.round(fade*44100),Math.floor(frames/2));
   // One-pole high-pass at 35 Hz, independently per channel; same gain applied to both channels.
   const a=Math.exp(-2*Math.PI*35/44100);
   function process(write,gain){let previous=[0,0],state=[0,0],peak=0;

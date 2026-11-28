@@ -31,6 +31,7 @@ jobs:
         run: python tests/browser.py
         env:
           CHROMIUM_PATH: ''
+          RESONANCE_TEST_ACE: '1'
       - name: Browser regression (sampled instruments)
         run: python tests/browser.py
         env:
@@ -57,3 +58,57 @@ jobs:
         run: RESONANCE_ML_PYTHON=$(command -v python) python tests/browser.py
         env:
           CHROMIUM_PATH: ''
+  compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm run check
+      - run: npm test
+  browser-compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps ${{ matrix.browser }}
+      - run: python tests/browser_smoke.py
+        env:
+          RESONANCE_BROWSER: ${{ matrix.browser }}
+  separation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libsndfile1
+      - run: pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r backend/requirements-separation.txt
+      - name: Real Demucs inference and API tests
+        run: RESONANCE_TEST_DEMUCS_PYTHON=$(command -v python) node --test tests/separation.test.mjs
+      - run: pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Real separation browser smoke
+        run: RESONANCE_DEMUCS_PYTHON=$(command -v python) python tests/browser_smoke.py
