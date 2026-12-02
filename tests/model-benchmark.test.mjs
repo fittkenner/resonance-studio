@@ -28,7 +28,7 @@ function sampledMono(wav){
   for(let i=0;i<out.length;i++){const position=i*ratio,center=Math.floor(position);let sum=0,weight=0;for(let k=center-radius+1;k<=center+radius;k++){if(k<0||k>=frames)continue;const d=k-position;if(Math.abs(d)>=radius)continue;const x=Math.PI*d*cutoff;const w=cutoff*(Math.abs(x)<1e-9?1:Math.sin(x)/x)*(.5+.5*Math.cos(Math.PI*d/radius));sum+=src[k]*w;weight+=w}out[i]=sum/(weight||1)}return out;
 }
 function report(reference,notes,ms){assert.ok(notes.every(validateNote));return {...noteMetrics(reference,inSeconds(notes,bpm),.2),elapsedMs:Math.round(ms)}}
-async function neuralReport(engine,reference,samples){const start=performance.now(),notes=await engine.predict(prepareAudio(Buffer.from(wavFile([samples],rate)),bpm));return report(reference,notes,performance.now()-start)}
+async function neuralReport(engine,reference,samples,options={}){const start=performance.now(),notes=await engine.predict(prepareAudio(Buffer.from(wavFile([samples],rate)),bpm,options));return report(reference,notes,performance.now()-start)}
 function dspReport(reference,samples){const start=performance.now(),notes=transcribe(samples,rate,bpm);return report(reference,notes,performance.now()-start)}
 
 test('labeled synthetic vibrato and noise benchmark retains melody with fast DSP',t=>{const samples=synthesize(melody,{vibrato:65,noise:.012});const m=dspReport(melody,samples);t.diagnostic(JSON.stringify({fixture:'synthetic voice-like vibrato',dsp:m}));assert.equal(m.recall,1);assert.equal(m.precision,1)});
@@ -37,6 +37,7 @@ test('real Basic Pitch characterization compares vibrato and polyphonic chords t
   const engine=pitchEngine({mlPython:python});t.after(()=>engine.close());assert.equal(await engine.available(),true);
   for(const [label,reference,samples] of [['synthetic vibrato melody',melody,synthesize(melody,{vibrato:65,noise:.012})],['synthetic piano-range chord',chord,synthesize(chord)]]){
     const neural=await neuralReport(engine,reference,samples),dsp=dspReport(reference,samples);t.diagnostic(JSON.stringify({fixture:label,neural,dsp}));assert.ok(neural.predicted>0,'model must return valid notes for audible fixture');
+    for(const profile of ['clean','sensitive']){const tuned=await neuralReport(engine,reference,samples,{profile});t.diagnostic(JSON.stringify({fixture:label,profile,neural:tuned}));}
   }
 });
 const instruments=[['piano',0,melody],['violin',40,melody],['flute',73,melody],['bass',33,melody.map(n=>({...n,pitch:n.pitch-24}))],['piano chord',0,chord]];

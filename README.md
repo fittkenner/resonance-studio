@@ -160,3 +160,22 @@ npm run start:local -- --port=8766 --no-auto-font
 ```
 
 Optional flags `--soundfont=/path/to/file.sf2`, `--python=/path/to/python`, `--ml-python=/path/to/python`, `--demucs-python=/path/to/python` configure existing local files. Quote an entire flag if the path contains spaces. The launcher discovers the project's existing `.venv-pitch` (Linux) and `.venv-demucs` environments and common Linux SoundFont paths. It never treats a discovered runtime as verified inference. Native model setup, licensing, physical devices, Windows/macOS launch and actual ACE-Step generation remain release gates.
+
+## v0.9.0-alpha.8: neural tuning and explicit local model acceptance
+
+Select **Chords / polyphonic (local Basic Pitch)** to reveal neural transcription tuning. Balanced retains the upstream defaults. Cleaner uses a higher onset threshold (0.65), frame threshold (0.45) and minimum candidate duration (160 ms); Sensitive uses 0.35, 0.20 and 75 ms. These are experimental tuning presets, not validated accuracy improvements. Cleaner may omit quiet or short notes, while Sensitive may introduce extra notes. Set the inclusive lowest/highest MIDI note from 0 to 127 to constrain the candidate pitch range (60 is middle C). The decoder receives corresponding frequency bounds and the studio validates and filters the returned notes. The pitch range may be narrowed to a single note. The default unrestricted balanced request preserves the earlier decoder behavior.
+
+Use **Re-transcribe original with current settings** to retry the retained recording on the active melodic track without re-uploading it or discarding its edited audio copy. A successful retry replaces editable notes and their pitch lane, and Undo restores the previous composition. Expression and pan remain. Cancel neural transcription while inference is pending; a shared model readiness check may finish in the background of the local server but the cancelled request does not keep its inference lock or send audio into prediction. New uploads retain the original even when transcription fails. The latest browser workflow is not yet validated.
+
+The new strict local model-acceptance runner uses the launcher's discovery and existing configuration, never installs runtimes or downloads weights, and never starts hosted CI. Without a run flag it only reports configuration and blockers. A selected group passes only if **all** expected real tests execute successfully without skips; missing prerequisites are reported as blocked and yield a nonzero exit status on explicit runs. Groups execute sequentially. The complete neural benchmark also requires a configured GM SoundFont. The ACE-Step group requires an additional confirmation that the configured loopback server uses installed local models, not a paid or remote provider. This runner cannot independently certify the internals of an externally configured server. Prepare the required free runtimes/weights explicitly before executing the relevant tests.
+
+```sh
+npm run qa:models
+npm run qa:models -- --run=sampled
+npm run qa:models -- --run=neural
+npm run qa:models -- --run=separation
+npm run qa:models -- --run=generation --confirm-local-ace
+npm run qa:models -- --run=all --confirm-local-ace
+```
+
+Real model acceptance tests use synthetic fixtures and sampled instruments; a pass is not proof of human-vocal accuracy or commercial music quality. To inspect detailed metrics, run the individual test files as described above. No new dependency, paid service, automatic model download or hosted workflow is required.

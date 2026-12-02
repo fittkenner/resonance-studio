@@ -1,3 +1,5 @@
+import {waitForReady} from './backend/local-readiness.mjs';
+import {readPitchOptions} from './backend/pitch-options.mjs';
 import {prepareSeparation,readSeparation,separationEngine} from './backend/separation.mjs';
 import {generationEngine,MAX_GENERATION_BODY} from './backend/generation.mjs';
 import {startupConfig} from './backend/preview.mjs';
@@ -31,7 +33,7 @@ export function createApp(options={}){
       if(separating){req.resume();return json(res,429,{error:'A source separation is already running'})}
       separating=true;const abort=new AbortController();res.on('close',()=>{if(!res.writableEnded)abort.abort()});
       try{let input;try{input=prepareSeparation(await readSeparation(req))}catch(e){return json(res,e.status||400,{error:e.message})}
-        if(abort.signal.aborted)return;if(!await separator.available())return json(res,503,{error:'Local Demucs runtime is not configured'});
+        if(abort.signal.aborted)return;const ready=await waitForReady(()=>separator.available(),abort.signal);if(abort.signal.aborted)return;if(!ready)return json(res,503,{error:'Local Demucs runtime is not configured'});
         if(abort.signal.aborted)return;const bytes=await separator.separate(input,abort.signal);if(!res.destroyed){res.writeHead(200,{...headers,'Content-Type':'application/octet-stream','Content-Length':bytes.length});res.end(bytes)}
       }catch{json(res,500,{error:'Local source separation failed'})}finally{separating=false}return;
     }
@@ -57,9 +59,9 @@ export function createApp(options={}){
       transcribing=true;const abort=new AbortController();res.on('close',()=>{if(!res.writableEnded)abort.abort()});
       try{
         let input;
-        try{input=prepareAudio(await readAudio(req),Number(req.headers['x-resonance-bpm']))}catch(e){return json(res,e.status||400,{error:e.message})}
+        try{input=prepareAudio(await readAudio(req),Number(req.headers['x-resonance-bpm']),readPitchOptions(req.headers))}catch(e){return json(res,e.status||400,{error:e.message})}
         if(abort.signal.aborted)return;
-        if(!await ml.available())return json(res,503,{error:'Neural transcription is not configured'})
+        const ready=await waitForReady(()=>ml.available(),abort.signal);if(abort.signal.aborted)return;if(!ready)return json(res,503,{error:'Neural transcription is not configured'})
         if(abort.signal.aborted)return;
         const notes=await ml.predict(input,abort.signal);
         return json(res,200,{notes});
@@ -76,7 +78,7 @@ export function createApp(options={}){
         let prepared;
         try{prepared=prepareRender(await readJson(req))}catch(e){return json(res,e.status||400,{error:e.message})}
         if(abort.signal.aborted)return;
-        if(!await engine.available())return json(res,503,{error:'Sampled instruments are not configured on this server'})
+        const ready=await waitForReady(()=>engine.available(),abort.signal);if(abort.signal.aborted)return;if(!ready)return json(res,503,{error:'Sampled instruments are not configured on this server'})
         if(abort.signal.aborted)return;
         const audio=await engine.render(prepared,abort.signal);
         if(!res.destroyed){res.writeHead(200,{...headers,'Content-Type':'audio/wav','Content-Length':audio.length});res.end(audio)}

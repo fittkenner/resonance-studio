@@ -1,13 +1,14 @@
 import {createPitchWorker} from './pitch-worker.mjs';
+import {pitchOptions,pitchFrame,PITCH_FRAME_OVERHEAD} from './pitch-options.mjs';
 import {fileURLToPath} from 'node:url';
 import {LIMITS,validateNote} from '../studio/music.mjs';
 const script=fileURLToPath(new URL('./transcribe_pitch.py',import.meta.url));
 export const MAX_AUDIO_BYTES=44+60*16000*2;
 const bad=(message,status=400)=>Object.assign(Error(message),{status});
-export function prepareAudio(wav,bpm){
+export function prepareAudio(wav,bpm,options={}){
   if(!Buffer.isBuffer(wav)||wav.length<=44||wav.length>MAX_AUDIO_BYTES||!Number.isFinite(bpm)||bpm<40||bpm>240)throw bad('Invalid transcription input');
   if(wav.toString('ascii',0,4)!=='RIFF'||wav.readUInt32LE(4)!==wav.length-8||wav.toString('ascii',8,12)!=='WAVE'||wav.toString('ascii',12,16)!=='fmt '||wav.readUInt32LE(16)!==16||wav.readUInt16LE(20)!==1||wav.readUInt16LE(22)!==1||wav.readUInt32LE(24)!==16000||wav.readUInt32LE(28)!==32000||wav.readUInt16LE(32)!==2||wav.readUInt16LE(34)!==16||wav.toString('ascii',36,40)!=='data'||wav.readUInt32LE(40)!==wav.length-44||(wav.length-44)%2)throw bad('Expected canonical 16 kHz mono PCM WAV');
-  return {wav,bpm,seconds:(wav.length-44)/32000};
+  return {wav,bpm,seconds:(wav.length-44)/32000,options:pitchOptions(options.profile,options.minPitch,options.maxPitch)};
 }
 export function convertEvents(events,bpm,seconds){
   if(!Array.isArray(events)||events.length>LIMITS.maxNotes||!Number.isFinite(bpm)||bpm<40||bpm>240||!Number.isFinite(seconds)||seconds<=0||seconds>60)throw Error('Invalid model result');
@@ -22,8 +23,14 @@ export function convertEvents(events,bpm,seconds){
   return notes.sort((a,b)=>a.start-b.start||a.pitch-b.pitch);
 }
 export function pitchEngine({mlPython=process.env.RESONANCE_ML_PYTHON}={}){
-  const worker=createPitchWorker({python:mlPython,script});
-  async function predict(prepared,signal){return convertEvents(await worker.predict(prepared.wav,signal),prepared.bpm,prepared.seconds)}
+  const worker=createPitchWorker({python:mlPython,script,maxInput:MAX_AUDIO_BYTES+PITCH_FRAME_OVERHEAD});
+  async function predict(prepared,signal){
+    const settings=pitchOptions(prepared.options?.profile,prepared.options?.minPitch,prepared.options?.maxPitch);
+    // Validate every event before enforcing the selected output range. A model
+    // or protocol error outside the range must not be silently discarded.
+    const notes=convertEvents(await worker.predict(pitchFrame(prepared.wav,settings),signal),prepared.bpm,prepared.seconds);
+    return notes.filter(n=>n.pitch>=settings.minPitch&&n.pitch<=settings.maxPitch);
+  }
   return {available:worker.available,predict,close:worker.close};
 }
 export function loopbackRequest(req){

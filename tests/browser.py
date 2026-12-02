@@ -269,7 +269,13 @@ def run():
                 expect(page.locator('#status')).to_contain_text('Review pitch and timing',timeout=150000)
                 neural=save_project()['tracks'][0]['notes']
                 assert {60,64}.issubset({n['pitch'] for n in neural}),neural
-                print('PASS: actual neural upload and editable output')
+                expect(page.locator('#neuralOptions')).to_be_visible()
+                page.locator('#neuralMin').fill('60');page.locator('#neuralMax').fill('60')
+                page.locator('#retryTranscription').click();expect(page.locator('#status')).to_contain_text('Review pitch and timing',timeout=150000)
+                tuned=save_project()['tracks'][0]['notes'];assert tuned and all(n['pitch']==60 for n in tuned),tuned
+                page.locator('#undo').click();assert save_project()['tracks'][0]['notes']==neural
+                page.locator('#neuralMin').fill('0');page.locator('#neuralMax').fill('127')
+                print('PASS: actual neural upload, range-restricted retry and undo')
             if ace:
                 expect(page.locator('#generationStatus')).to_contain_text('Local ACE-Step configured')
                 before=save_project();page.locator('#generationPrompt').fill('Protocol fixture');page.locator('#generateSong').click();expect(page.locator('#generationStatus')).to_contain_text('Generation submitted');expect(page.locator('#generateSong')).to_be_disabled()
