@@ -33,6 +33,8 @@ jobs:
           RESONANCE_TEST_SOUNDFONT: /usr/share/sounds/sf2/TimGM6mb.sf2
       - run: pip install playwright==1.55.0
       - run: python -m playwright install --with-deps chromium
+      - name: Simple creator browser regression (protocol fixture)
+        run: python tests/creator_browser.py
       - name: Browser regression (basic preview)
         run: python tests/browser.py
         env:

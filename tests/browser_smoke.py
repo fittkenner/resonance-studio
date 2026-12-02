@@ -14,7 +14,7 @@ def run():
         else: raise RuntimeError('server failed to start')
         with sync_playwright() as p:
             engine=os.environ.get('RESONANCE_BROWSER','chromium');options={'executable_path':os.environ['CHROMIUM_PATH']} if engine=='chromium' and os.environ.get('CHROMIUM_PATH') else {};browser=getattr(p,engine).launch(**options);page=browser.new_page(accept_downloads=True,viewport={'width':1280,'height':900});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
-            page.goto(f'http://127.0.0.1:{PORT}/');expect(page.locator('#count')).to_have_text('0 editable notes')
+            page.goto(f'http://127.0.0.1:{PORT}/editor');expect(page.locator('#count')).to_have_text('0 editable notes')
             source=audio([220,261.626,329.628],.4,.2)
             page.locator('#upload').set_input_files({'name':'tones.wav','mimeType':'audio/wav','buffer':source})
             try: expect(page.locator('#count')).to_have_text('3 editable notes',timeout=30000)

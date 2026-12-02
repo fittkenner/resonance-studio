@@ -68,7 +68,7 @@ def run():
             browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or (str(pathlib.Path('/usr/bin/chromium')) if pathlib.Path('/usr/bin/chromium').exists() else None),args=['--no-sandbox','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'])
             page=browser.new_page(viewport={'width':1280,'height':900},accept_downloads=True,permissions=['microphone'])
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
-            page.goto(f'http://127.0.0.1:{PORT}/')
+            page.goto(f'http://127.0.0.1:{PORT}/editor')
             expect(page.locator('#count')).to_have_text('0 editable notes')
             expect(page.locator('#play')).to_be_disabled()
             expect(page.locator('#instrument option')).to_have_count(128)

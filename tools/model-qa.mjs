@@ -11,7 +11,7 @@ const TESTS={
   sampled:{files:['tests/sampled.test.mjs'],pattern:'^(real FluidSynth stereo rendering|actual sampled HTTP WAV output|real sampled mixer|real standard GM percussion|actual sampled performance edits|real sampled automation)',count:6,timeout:300000},
   neural:{files:['tests/pitch.test.mjs','tests/model-benchmark.test.mjs'],pattern:'^(actual Basic Pitch neural inference|real Basic Pitch characterization|actual Basic Pitch on sampled)',count:3,timeout:1500000},
   separation:{files:['tests/separation.test.mjs'],pattern:'^actual optional Demucs model',count:1,timeout:420000},
-  generation:{files:['tests/generation.test.mjs','tests/generation-edit.test.mjs'],pattern:'^(actual optional ACE-Step model|actual ACE-Step (cover|repaint) inference)',count:3,timeout:1900000}
+  generation:{files:['tests/generation.test.mjs','tests/generation-edit.test.mjs','tests/creator.test.mjs'],pattern:'^(actual optional ACE-Step model|actual ACE-Step (cover|repaint) inference|actual ACE-Step simple creator reference inference)',count:4,timeout:2500000}
 };
 export function qaArgs(args){
   let selected=null,confirmAce=false;

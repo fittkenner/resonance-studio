@@ -1,6 +1,16 @@
 # Resonance Studio
 
-Private development repository for a local-first, MIDI-centric music workstation. Record or import a melody, transcribe it into editable notes, arrange instruments, and export music. Development builds are not production releases.
+Private development repository for a local-first AI music creator with an optional advanced MIDI workstation. Describe music, optionally add a reference recording, and generate audio using a separately installed local music model. Development builds are not production releases.
+
+## Start here: simple music creator (v0.10 alpha.1)
+
+The default page is now **Create**. Record or upload a 1-30 second reference, describe the music (for example, nostalgic solo grand piano with gentle rubato), and click **Create music**. The local ACE-Step model receives your description and the audio itself with balanced source influence. It does not receive a note-for-note MIDI transcription, forced BPM, key, instrument selection or fixed seed. Instrumental generation is the default, with a requested 30-second result; source-conditioned model behavior and output duration may vary. Polling is automatic. Listen and download the generated WAV. The previous successful result stays available in the current tab if a later generation fails. The original reference is not changed.
+
+For natural-sounding music generation, first install and start a compatible **local ACE-Step 1.5** server with its free weights, then run `npm run create` from this folder and open http://127.0.0.1:8765. This command configures the local port 8001, or respects an existing explicit `RESONANCE_ACE_URL`; it never installs or downloads a model. The UI checks the local model list. A connected badge is not proof of successful generation. If unavailable, the button stays disabled and the setup panel explains why. There is no synthetic or MIDI fallback in Create. See [creator setup and acceptance](docs/creator-acceptance.md).
+
+The old workspace is still available at http://127.0.0.1:8765/editor via **Advanced editor**. Its basic synth remains an approximate sketch tool, not a realistic instrument engine. Optional local SoundFont rendering is separate from generative audio. You do not need Basic Pitch, Demucs or a SoundFont to use Create.
+
+Actual ACE-Step output quality, Mac hardware compatibility, and the new real browser workflow remain unverified. Do not interpret protocol fixtures as generated music.
 
 ## Zero-paid-resource policy
 
@@ -20,7 +30,7 @@ npm run start:local
 
 The offline doctor checks the installed Node version, loopback binding, memory/CPU information, configured Python modules, local SoundFont and expected Demucs checkpoint filename. It does not download packages or weights, contact external services, expose tokens, or claim model inference works. Optional engine configuration is not proof of readiness; the runtime must perform its own checks.
 
-Open `http://127.0.0.1:8765`. Microphone capture requires localhost or HTTPS. The original recording stays in the browser and can be downloaded separately. Note projects save JSON; MIDI export retains independent instrument programs.
+Open `http://127.0.0.1:8765` for Create or `http://127.0.0.1:8765/editor` for the advanced editor. Microphone capture requires localhost or HTTPS. In the advanced editor, original audio can be downloaded separately. Note projects save JSON; MIDI export retains independent instrument programs. The simple creator sends reference audio to the local ACE-Step service only on generation.
 
 ## Optional sampled instruments
 
@@ -179,3 +189,6 @@ npm run qa:models -- --run=all --confirm-local-ace
 ```
 
 Real model acceptance tests use synthetic fixtures and sampled instruments; a pass is not proof of human-vocal accuracy or commercial music quality. To inspect detailed metrics, run the individual test files as described above. No new dependency, paid service, automatic model download or hosted workflow is required.
+
+
+The strict generation acceptance group now includes four actual model tests (text, cover, repaint, and the simple creator reference workflow). Configure `RESONANCE_ACE_URL` explicitly before `npm run qa:models -- --run=generation --confirm-local-ace`; the separate `npm run create` command does not export its configuration to another shell.
