@@ -1,0 +1,132 @@
+name: Quality checks
+# Hosted runners may consume a paid quota. Never launch them automatically.
+on:
+  workflow_dispatch:
+    inputs:
+      no_charge_confirmed:
+        description: 'Confirm this run is covered by a free allowance and cannot incur charges'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    if: ${{ inputs.no_charge_confirmed == true }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libfluidsynth3 timgm6mb-soundfont
+      - run: npm run check
+      - run: python -m py_compile backend/render_soundfont.py tests/browser.py
+      - run: npm test
+        env:
+          RESONANCE_TEST_SOUNDFONT: /usr/share/sounds/sf2/TimGM6mb.sf2
+      - run: pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Simple creator browser regression (protocol fixture)
+        run: python tests/creator_browser.py
+      - name: Browser regression (basic preview)
+        run: python tests/browser.py
+        env:
+          CHROMIUM_PATH: ''
+          RESONANCE_TEST_ACE: '1'
+      - name: Browser regression (sampled instruments)
+        run: python tests/browser.py
+        env:
+          CHROMIUM_PATH: ''
+          RESONANCE_SOUNDFONT: /usr/share/sounds/sf2/TimGM6mb.sf2
+  neural:
+    if: ${{ inputs.no_charge_confirmed == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r backend/requirements-pitch.txt
+      - run: python -m py_compile backend/transcribe_pitch.py
+      - run: python test-support/pitch-worker-bridge.py
+      - name: Real neural inference tests
+        run: RESONANCE_TEST_ML_PYTHON=$(command -v python) node --test tests/pitch.test.mjs
+      - run: sudo apt-get update && sudo apt-get install -y libfluidsynth3 timgm6mb-soundfont
+      - name: Neural quality benchmark (labeled synthetic and sampled instruments)
+        run: RESONANCE_TEST_ML_PYTHON=$(command -v python) RESONANCE_TEST_SOUNDFONT=/usr/share/sounds/sf2/TimGM6mb.sf2 node --test tests/model-benchmark.test.mjs
+      - run: pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Neural browser regression
+        run: RESONANCE_ML_PYTHON=$(command -v python) python tests/browser.py
+        env:
+          CHROMIUM_PATH: ''
+  compatibility:
+    if: ${{ inputs.no_charge_confirmed == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm run check
+      - run: npm test
+  browser-compatibility:
+    if: ${{ inputs.no_charge_confirmed == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps ${{ matrix.browser }}
+      - run: python tests/browser_smoke.py
+        env:
+          RESONANCE_BROWSER: ${{ matrix.browser }}
+  separation:
+    if: ${{ inputs.no_charge_confirmed == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libsndfile1
+      - run: pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r backend/requirements-separation.txt
+      - name: Prepare free local Demucs weights (explicit test setup)
+        run: python backend/demucs_local.py prepare
+      - name: Real Demucs inference and API tests
+        run: RESONANCE_TEST_DEMUCS_PYTHON=$(command -v python) node --test tests/separation.test.mjs
+      - run: pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Real separation browser smoke
+        run: RESONANCE_DEMUCS_PYTHON=$(command -v python) python tests/browser_smoke.py

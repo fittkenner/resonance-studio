@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create music | Resonance Studio</title><link rel="stylesheet" href="/create.css"></head>
+<body>
+<header class="top"><a class="brand" href="/" aria-label="Resonance home"><span class="mark" aria-hidden="true">&#9835;</span> resonance<span class="version">ALPHA</span></a><a class="editor-link" href="/editor">Advanced editor <span aria-hidden="true">&#8599;</span></a></header>
+<main class="workspace">
+  <div class="intro"><p class="eyebrow">YOUR LOCAL MUSIC STUDIO</p><h1>Turn an idea into music.</h1><p>Describe the sound you want. Add a hummed melody or recording if you like. Let the AI reinterpret your idea as music, rather than copy every note.</p></div>
+  <div class="columns">
+    <section class="panel compose" aria-labelledby="composeTitle"><h2 id="composeTitle">Create</h2>
+      <form id="createForm">
+        <div class="field-head"><label class="field-title" for="referenceFile">Reference audio</label><span class="optional">Optional</span></div>
+        <p class="caption">Sing, hum, or upload a 1–30 second audio clip. It is a creative guide, not a strict transcription.</p>
+        <div class="reference-box">
+          <div class="file-controls"><label class="upload" for="referenceFile">Choose audio<input id="referenceFile" type="file" accept="audio/*,.wav,.m4a,.mp3,.ogg,.webm,.flac"></label><button id="recordReference" type="button" class="secondary">Record melody</button></div>
+          <p id="referenceStatus" class="caption" role="status">No reference added. You can create from text alone.</p>
+          <audio id="referencePlayer" controls hidden preload="metadata"></audio>
+          <button id="removeReference" class="text-button" type="button" hidden>Remove reference</button>
+        </div>
+        <div class="separator"></div>
+        <label class="field-title" for="createPrompt">What should it sound like?</label>
+        <textarea id="createPrompt" name="prompt" rows="5" maxlength="512" required placeholder="A nostalgic solo piano melody, gentle rubato, warm concert grand, intimate room ambience..."></textarea>
+        <p class="caption">Describe the instruments, mood, genre and feel in your own words. Instrumental music is the default.</p>
+        <div class="example-row"><button class="example" type="button" data-prompt="Nostalgic solo acoustic grand piano, gentle rubato, delicate dynamics, warm intimate room ambience, a tender melodic arc">Nostalgic piano</button><button class="example" type="button" data-prompt="Cinematic acoustic strings and soft piano, a tender evolving melody, spacious warm natural sound">Cinematic</button><button class="example" type="button" data-prompt="Dreamy acoustic guitar, mellow jazz harmony, warm bass, soft brushed drums, laid-back instrumental groove">Mellow jazz</button></div>
+        <div class="create-footer"><button id="createMusic" class="primary" type="submit" disabled>Create music</button><p class="caption">Local AI · No subscription · No credits</p></div>
+      </form>
+    </section>
+    <section class="panel result" aria-labelledby="resultTitle"><div class="result-head"><h2 id="resultTitle">Your music</h2><span id="engineBadge" class="engine-badge" role="status">Checking model...</span></div>
+      <div id="setupPanel" class="setup" hidden><h3 id="setupTitle">Connect your free music model</h3><p id="setupMessage"></p><details><summary>Local model setup</summary><p>Install the free <a href="https://github.com/ace-step/ACE-Step-1.5" target="_blank" rel="noopener noreferrer">ACE-Step 1.5</a> runtime and weights on your computer. Use its local API server on port 8001, then start Resonance with:</p><pre>npm run create</pre><p>On Apple Silicon, ACE-Step provides an MLX launcher. Model downloads and hardware requirements depend on your computer. No paid or remote inference is required.</p></details><button id="refreshEngine" type="button" class="secondary">Check local model</button></div>
+      <div id="emptyResult" class="empty" hidden><div class="wave-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><h3>A new musical idea starts here.</h3><p>Your generated audio will appear here. Listen, download it, or create another interpretation.</p></div>
+      <div id="jobPanel" class="job" hidden><div class="activity" aria-hidden="true"></div><p id="jobStatus" role="status" aria-live="polite"></p><button id="retryJob" type="button" class="secondary" hidden>Reconnect / check result</button></div>
+      <div id="resultPanel" class="output" hidden><div class="artwork" aria-hidden="true"><div class="art-lines"></div><span>&#9835;</span></div><p class="eyebrow">GENERATED INSTRUMENTAL</p><h3 id="resultName">Your music</h3><audio id="resultPlayer" controls preload="metadata"></audio><a id="downloadMusic" class="primary download" download="resonance-music.wav">Download WAV</a><p class="caption">Save audio before closing this page. A new generation replaces the last result, not your reference.</p></div>
+      <p id="createError" class="error" role="alert" hidden></p>
+    </section>
+  </div>
+  <footer><span>Reference recordings are sent only to your configured local model when you create music. The creative result may vary.</span><a href="/editor">Open advanced editor for MIDI, mixing and detailed edits</a></footer>
+</main><script type="module" src="/create.mjs"></script>
+</body></html>

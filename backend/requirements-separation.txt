@@ -1,0 +1,5 @@
+# Install matching CPU torch/torchaudio 2.5.1 wheels separately first.
+# Linux/Python 3.10 CI configuration. Runtime and weights are optional.
+demucs==4.0.1
+numpy==1.26.4
+soundfile==0.12.1

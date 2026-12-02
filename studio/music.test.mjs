@@ -1,0 +1,22 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {detectPitch,frequencyToMidi,transcribe,quantize,midiFile} from './music.mjs';
+test('A4 reference',()=>assert.equal(frequencyToMidi(440),69));
+test('pitch detection and silence',()=>{const rate=16000;const a=Float32Array.from({length:720},(_,i)=>.3*Math.sin(2*Math.PI*440*i/rate));assert.equal(detectPitch(a,rate),69);assert.equal(detectPitch(new Float32Array(720),rate),null)});
+test('transcribe sustained tone',()=>{const rate=16000;const a=Float32Array.from({length:rate},(_,i)=>.3*Math.sin(2*Math.PI*220*i/rate));const notes=transcribe(a,rate);assert.equal(notes.length,1);assert.equal(notes[0].pitch,57)});
+test('quantize preserves nonzero duration',()=>assert.deepEqual(quantize([{pitch:60,start:.13,duration:.01}]),[{pitch:60,start:.25,duration:.25}]));
+test('MIDI header and ending',()=>{const a=midiFile([{pitch:60,start:0,duration:1,velocity:.8}]);assert.equal(String.fromCharCode(...a.slice(0,4)),'MThd');assert.deepEqual([...a.slice(-4)],[0,255,47,0])});
+import {validateProject,moveNote,hitNote,wavFile} from './music.mjs';
+const tone=(hz,seconds=.5,rate=16000)=>Float32Array.from({length:Math.round(seconds*rate)},(_,i)=>.3*Math.sin(2*Math.PI*hz*i/rate));
+const note=(pitch=60,start=0,duration=1,velocity=.75)=>({pitch,start,duration,velocity});
+test('upper vocal range retains correct octave',()=>{for(const hz of [65.406,82.407,110,220,440,880,987.77,1000,1174.66])assert.equal(detectPitch(tone(hz,.045),16000),Math.round(frequencyToMidi(hz)),String(hz))});
+test('short and invalid frames rejected',()=>{assert.equal(detectPitch(new Float32Array(2),16000),null);assert.equal(detectPitch(tone(440,.045),NaN),null)});
+test('three notes separated by rests',()=>{const x=new Float32Array(32000);x.set(tone(220,.4),0);x.set(tone(261.626,.4),11200);x.set(tone(329.628,.4),22400);const n=transcribe(x,16000);assert.deepEqual(n.map(x=>x.pitch),[57,60,64]);assert.ok(n[0].start+n[0].duration<n[1].start);assert.ok(n[2].start>2.6)});
+test('silent audio returns no notes',()=>assert.deepEqual(transcribe(new Float32Array(16000),16000),[]));
+test('project validation rejects malformed or unbounded data',()=>{const p={version:1,bpm:120,instrument:0,notes:[note()]};assert.deepEqual(validateProject(p),p);for(const bad of [{...p,notes:[null]},{...p,notes:[note(128)]},{...p,notes:[note(60,0,1,0)]},{...p,bpm:Infinity},{...p,instrument:128},{...p,notes:[note(60,257)]}])assert.throws(()=>validateProject(bad),/Invalid project/)});
+test('long held note splits into valid project notes',()=>{const x=tone(220,17);const n=transcribe(x,16000,240);assert.equal(n.length,2);assert.ok(n.every(x=>x.duration<=64));validateProject({version:1,bpm:240,instrument:0,notes:n})});
+test('note hit testing uses actual fractional start and topmost note',()=>{const n=[note(60,.13,.2),note(60,.15,.1)];assert.equal(hitNote(n,60,.14),0);assert.equal(hitNote(n,60,.2),1);assert.equal(hitNote(n,60,.1),-1)});
+test('drag preserves relative offset and clamps bounds',()=>{assert.deepEqual(moveNote(note(60,.13),2,.25),note(62,.38));assert.deepEqual(moveNote(note(0,0),-3,-2),note(0,0))});
+test('MIDI rejects invalid values',()=>assert.throws(()=>midiFile([note(200)]),/Invalid project/));
+test('overlapping MIDI notes merge, adjacent notes retrigger',()=>{const a=[...midiFile([note(60,0,2),note(60,1,2),note(60,3,1)])];assert.equal(a.filter(x=>x===0x90).length,2);assert.equal(a.filter(x=>x===0x80).length,2)});
+test('WAV header, PCM format, sample clipping and interleaving',()=>{const a=wavFile([Float32Array.of(-2,0,2),Float32Array.of(.5,-.5,0)],44100);const v=new DataView(a.buffer);assert.equal(String.fromCharCode(...a.slice(0,4)),'RIFF');assert.equal(v.getUint32(4,true),48);assert.equal(v.getUint16(22,true),2);assert.equal(v.getUint32(24,true),44100);assert.equal(v.getUint32(40,true),12);assert.deepEqual(Array.from({length:6},(_,i)=>v.getInt16(44+i*2,true)),[-32768,16384,0,-16384,32767,0])});
+
+test('low-register A1 at 55 Hz retains its octave',()=>{const rate=16000;const samples=Float32Array.from({length:720},(_,i)=>.3*Math.sin(2*Math.PI*55*i/rate));assert.equal(detectPitch(samples,rate),33)});

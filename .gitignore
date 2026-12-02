@@ -1,0 +1,33 @@
+# Local credentials, environments and caches
+.env
+.env.*
+!.env.example
+.venv*/
+node_modules/
+__pycache__/
+*.py[cod]
+# Private audio/project data and separately licensed model/sample assets
+*.wav
+*.mp3
+*.flac
+*.mid
+*.midi
+*.resonance
+*.sf2
+*.sf3
+*.safetensors
+*.ckpt
+*.th
+*.pt
+*.onnx
+# Build artifacts
+/dist/
+/build/
+
+resonance.json
+*.ogg
+*.opus
+*.webm
+*.m4a
+*.aac
+*.aiff

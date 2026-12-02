@@ -1,0 +1,17 @@
+.git
+.github
+**/__pycache__
+**/*.test.mjs
+**/.env*
+**/.venv*
+**/*.sf2
+**/*.sf3
+**/*.wav
+**/*.mp3
+**/*.mid
+**/*.resonance
+node_modules
+tests
+docs
+
+test-support
